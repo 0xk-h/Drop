@@ -1,6 +1,7 @@
 package com.drop.expenses
 
 import com.drop.expenses.data.*
+import com.drop.expenses.sort.*
 import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,5 +31,15 @@ class LogicTest {
         val result = summarize(months, listOf(spend(1, 700), receive(1, "Rahul", 200), spend(2, 1500), spend(3, 50)))
         assertEquals(listOf(0L, 500L, -500L), result.map { it.carriedMinor })
         assertEquals(listOf(500L, -500L, -450L), result.map { it.leftMinor })
+    }
+
+    @Test fun `a correction beats the rules and the newest one wins`() {
+        assertEquals(Sorted(Category.FOOD, Step.RULE), Sorter().sort("Swiggy"))
+        val taught = Sorter(listOf("swiggy" to Category.OTHER, "swiggy" to Category.GROCERIES))
+        assertEquals(Sorted(Category.GROCERIES, Step.CORRECTION), taught.sort(" SWIGGY! "))
+    }
+
+    @Test fun `text without words is left as other`() {
+        listOf("", "123", "!!!", "😀").forEach { assertEquals(Category.OTHER, Sorter().sort(it).category) }
     }
 }
