@@ -3,6 +3,7 @@ package com.drop.expenses
 import com.drop.expenses.data.*
 import com.drop.expenses.sort.*
 import com.drop.expenses.ui.axisTop
+import com.drop.expenses.ui.sliceAt
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.Assert.*
@@ -106,5 +107,11 @@ class LogicTest {
     @Test fun `same item is added up whatever the capitals`() {
         val items = itemTotals(listOf(spend(1, 10).copy(title = "Uber"), spend(1, 20).copy(title = "uber "), spend(1, 25).copy(title = "ola")))
         assertEquals(listOf("Uber" to 30L, "ola" to 25L), items.map { it.title to it.totalMinor })
+    }
+
+    @Test fun `tapping the pie finds the right slice`() {
+        val amounts = listOf(25L, 0L, 50L, 25L)
+        assertEquals(listOf(0, 2, 2, 3, 3), listOf(0f, 0.25f, 0.7f, 0.76f, 1f).map { sliceAt(amounts, it) })
+        assertNull(sliceAt(listOf(0L), 0.5f))
     }
 }

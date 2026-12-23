@@ -32,7 +32,9 @@ import com.drop.expenses.data.MonthStats
 import java.time.format.TextStyle
 import java.time.temporal.WeekFields
 import java.util.Locale
+import kotlin.math.atan2
 import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.pow
 
@@ -259,6 +261,67 @@ fun SpendCalendar(stats: MonthStats, selected: Int?, onSelect: (Int) -> Unit, mo
         Text("Less", style = MaterialTheme.typography.labelSmall, color = Ink.muted)
         (listOf(Ink.raised) + Ink.heat).forEach { Box(Modifier.size(12.dp).background(it, RoundedCornerShape(3.dp))) }
         Text("More", style = MaterialTheme.typography.labelSmall, color = Ink.muted)
+    }
+}
+
+data class Slice(val label: String, val color: Color, val amountMinor: Long)
+
+/** The slice at a point around the circle, where [turn] runs clockwise from the top, 0 to 1. */
+fun sliceAt(amounts: List<Long>, turn: Float): Int? {
+    val whole = amounts.sum()
+    if (whole <= 0) return null
+    var end = 0L
+    amounts.forEachIndexed { i, amount ->
+        end += amount
+        if (amount > 0 && turn * whole < end) return i
+    }
+    return amounts.indexOfLast { it > 0 }
+}
+
+/** A pie with room in the middle for the figures. Tap a slice to pick it, or the middle to clear. */
+@Composable
+fun PieChart(
+    slices: List<Slice>,
+    selected: Int?,
+    onSelect: (Int?) -> Unit,
+    description: String,
+    modifier: Modifier = Modifier,
+    middle: @Composable ColumnScope.() -> Unit,
+) {
+    val pick by rememberUpdatedState(onSelect)
+    val shown by rememberUpdatedState(selected)
+    Box(modifier.size(240.dp), contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier.fillMaxSize().semantics { contentDescription = description }.pointerInput(slices) {
+                detectTapGestures { tap ->
+                    val x = tap.x - size.width / 2f
+                    val y = tap.y - size.height / 2f
+                    val distance = hypot(x, y)
+                    val turn = ((Math.toDegrees(atan2(y, x).toDouble()) + 450) % 360 / 360).toFloat()
+                    when {
+                        distance > size.width / 2f -> Unit
+                        distance < size.width / 2f - 44.dp.toPx() -> pick(null)
+                        else -> sliceAt(slices.map { it.amountMinor }, turn).let { pick(if (it == shown) null else it) }
+                    }
+                }
+            },
+        ) {
+            val ring = 32.dp.toPx()
+            val radius = (size.width - ring) / 2 - 2.dp.toPx()
+            val whole = slices.sumOf { it.amountMinor }.toFloat()
+            val gap = if (slices.count { it.amountMinor > 0 } > 1) Math.toDegrees(2.dp.toPx() / radius.toDouble()).toFloat() else 0f
+            var start = -90f
+            slices.forEachIndexed { i, slice ->
+                val sweep = 360f * slice.amountMinor / whole
+                if (slice.amountMinor > 0) drawArc(
+                    slice.color, start + gap / 2, (sweep - gap).coerceAtLeast(0.6f), useCenter = false,
+                    topLeft = Offset(center.x - radius, center.y - radius), size = Size(radius * 2, radius * 2),
+                    alpha = if (selected == null || selected == i) 1f else 0.3f, style = Stroke(ring),
+                )
+                start += sweep
+            }
+        }
+        Column(Modifier.width(140.dp), horizontalAlignment = Alignment.CenterHorizontally, content = middle)
     }
 }
 

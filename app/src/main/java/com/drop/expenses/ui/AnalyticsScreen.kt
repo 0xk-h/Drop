@@ -223,19 +223,7 @@ private fun Groups(stats: MonthStats, money: MoneyFormat, onOpen: (Category) -> 
         }
         item {
             Panel(SIDE) {
-                Text(
-                    "${count(stats.groups.size, "group")}, ${count(stats.summary.expenses.size, "expense")}",
-                    style = MaterialTheme.typography.bodyMedium, color = Ink.muted,
-                )
-                BigMoney(money.full(spent), MaterialTheme.typography.displaySmall)
-                Spacer(Modifier.height(16.dp))
-                val totals = stats.groups.associate { it.category to it.totalMinor }
-                val named = CHART_ORDER.mapNotNull { c -> totals[c]?.let { c.color to it } }
-                val rest = totals.filterKeys { it !in CHART_ORDER }.values.sum()
-                SplitBar(
-                    named + (Category.OTHER.color to rest),
-                    stats.groups.joinToString { "${it.category.label} ${percent(it.totalMinor, spent)}" },
-                )
+                GroupsPie(stats, money, Modifier.align(Alignment.CenterHorizontally))
                 Spacer(Modifier.height(10.dp))
                 stats.groups.forEach { group ->
                     ListRow(
@@ -254,6 +242,30 @@ private fun Groups(stats: MonthStats, money: MoneyFormat, onOpen: (Category) -> 
             }
         }
     }
+}
+
+@Composable
+private fun GroupsPie(stats: MonthStats, money: MoneyFormat, modifier: Modifier) {
+    val spent = stats.summary.spentMinor
+    val slices = remember(stats) { slicesOf(stats.summary.expenses) }
+    var picked by remember(stats) { mutableStateOf<Int?>(null) }
+    val slice = picked?.let(slices::getOrNull)
+    PieChart(
+        slices, picked, { picked = it },
+        slices.joinToString(prefix = "Spending by group: ") { "${it.label} ${percent(it.amountMinor, spent)}" }, modifier,
+    ) {
+        Text(slice?.label ?: "Spent", style = MaterialTheme.typography.bodySmall, color = Ink.muted, maxLines = 1)
+        BigMoney(money.full(slice?.amountMinor ?: spent), MaterialTheme.typography.headlineMedium)
+        Quiet(slice?.let { percent(it.amountMinor, spent) } ?: count(stats.summary.expenses.size, "expense"))
+    }
+}
+
+/** In a fixed order, with the groups that share the neutral colour joined into one. */
+private fun slicesOf(expenses: List<Entry>): List<Slice> {
+    val totals = expenses.groupBy { Category.of(it.category) }.mapValues { it.value.total() }
+    val rest = totals.filterKeys { it !in CHART_ORDER }
+    return CHART_ORDER.mapNotNull { c -> totals[c]?.let { Slice(c.label, c.color, it) } } +
+        listOfNotNull(Slice(rest.keys.singleOrNull()?.label ?: "The rest", Category.OTHER.color, rest.values.sum()).takeIf { rest.isNotEmpty() })
 }
 
 @Composable
