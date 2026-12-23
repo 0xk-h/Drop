@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Drop" parent="android:Theme.Material.NoActionBar" />
+</resources>
