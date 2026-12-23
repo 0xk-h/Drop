@@ -33,6 +33,8 @@ fun dayName(date: LocalDate, today: LocalDate = LocalDate.now()): String = when 
     else -> date.format(if (date.year == today.year) DAY else DAY_YEAR)
 }
 
+fun Month.range(): String = "${dateOf(startedAt).short()} – ${endedAt?.let { dateOf(it).short() } ?: "today"}"
+
 @Composable
 fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(

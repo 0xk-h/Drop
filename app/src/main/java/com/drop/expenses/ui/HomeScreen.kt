@@ -30,7 +30,7 @@ fun Welcome(onStart: (Long) -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun HomeScreen(current: MonthSummary, money: MoneyFormat, onEntry: (Entry) -> Unit, onSalary: () -> Unit) {
+fun HomeScreen(current: MonthSummary, money: MoneyFormat, onEntry: (Entry) -> Unit, onSalary: () -> Unit, onSeeAll: () -> Unit) {
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -55,7 +55,10 @@ fun HomeScreen(current: MonthSummary, money: MoneyFormat, onEntry: (Entry) -> Un
                     AmountLine("Spent", (if (current.spentMinor > 0) "−" else "") + money.full(current.spentMinor))
                 }
                 Spacer(Modifier.height(16.dp))
-                Text("Recent", style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recent", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (current.entries.isNotEmpty()) TextButton(onSeeAll) { Text("See all") }
+                }
             }
         }
         if (current.entries.isEmpty()) item {

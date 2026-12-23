@@ -28,4 +28,15 @@ class MoneyFormat(val currency: String) {
         minimumFractionDigits = if (minor % 100 == 0L) 0 else 2
         maximumFractionDigits = 2
     }.format(BigDecimal.valueOf(minor, 2))
+
+    /** Axis labels: 500, 2,000, 15K, 1.5M. */
+    fun axis(minor: Long): String {
+        val value = minor / 100.0
+        val (scaled, unit) = when {
+            value >= 1_000_000 -> value / 1_000_000 to "M"
+            value >= 10_000 -> value / 1_000 to "K"
+            else -> value to ""
+        }
+        return NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }.format(scaled) + unit
+    }
 }

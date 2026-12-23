@@ -2,7 +2,9 @@ package com.drop.expenses
 
 import com.drop.expenses.data.*
 import com.drop.expenses.sort.*
+import com.drop.expenses.ui.axisTop
 import java.time.Instant
+import java.time.ZoneOffset
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -31,6 +33,26 @@ class LogicTest {
         val result = summarize(months, listOf(spend(1, 700), receive(1, "Rahul", 200), spend(2, 1500), spend(3, 50)))
         assertEquals(listOf(0L, 500L, -500L), result.map { it.carriedMinor })
         assertEquals(listOf(500L, -500L, -450L), result.map { it.leftMinor })
+    }
+
+    @Test fun `money from one person is added up whatever the capitals`() {
+        val summary = summarize(listOf(Month(1, day(0), 0)), listOf(receive(1, "Rahul", 100), receive(1, "rahul ", 50), receive(1, "Anu", 200)))
+        assertEquals(listOf("Anu" to 200L, "Rahul" to 150L), summary.single().byPerson)
+    }
+
+    @Test fun `every expense lands in exactly one bar`() {
+        val entries = listOf(spend(1, 10, day(0)), spend(1, 20, day(3)), spend(1, 5, day(3)))
+        val short = summarize(listOf(Month(1, day(0), 0)), entries).single()
+        assertEquals(listOf(10L, 0L, 0L, 25L, 0L), spendingOverTime(short, day(4), ZoneOffset.UTC).map { it.amountMinor })
+        val long = summarize(listOf(Month(1, day(0), 0, day(80))), entries + spend(1, 7, day(80))).single()
+        val weeks = spendingOverTime(long, day(200), ZoneOffset.UTC)
+        assertEquals(12, weeks.size)
+        assertEquals(42L, weeks.sumOf { it.amountMinor })
+    }
+
+    @Test fun `axis tops are tidy and never below the data`() {
+        for (n in listOf(0L, 1L, 100L, 101L, 999L, 1000L, 1001L, 45_000L, 123_456_789L)) assertTrue("$n", axisTop(n) >= n)
+        assertEquals(50_000L, axisTop(45_000))
     }
 
     @Test fun `a correction beats the rules and the newest one wins`() {
