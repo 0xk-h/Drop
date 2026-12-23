@@ -16,6 +16,8 @@ import com.drop.expenses.DropViewModel
 fun DropRoot(vm: DropViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var fixingSalary by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(vm) {
@@ -43,7 +45,7 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
         Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             when {
                 current == null -> Welcome(vm::startMonth)
-                else -> HomeScreen(current, state.money)
+                else -> HomeScreen(current, state.money, { editingId = it.id }, { fixingSalary = true })
             }
         }
     }
@@ -55,6 +57,15 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
             onIncome = { person, amount -> vm.addIncome(person, amount) },
             onSalary = { vm.startMonth(it) },
             onDismiss = { adding = false },
+        )
+        if (fixingSalary) SalaryDialog(current.month, { vm.setSalary(current.month, it) }) { fixingSalary = false }
+    }
+    state.months.firstNotNullOfOrNull { m -> m.entries.find { it.id == editingId } }?.let { entry ->
+        EditSheet(
+            entry,
+            onSave = { title, amount, category -> vm.edit(entry, title, amount, category) },
+            onDelete = { vm.delete(entry) },
+            onDismiss = { editingId = null },
         )
     }
 }

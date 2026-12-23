@@ -85,6 +85,36 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setSalary(month: Month, salaryMinor: Long) = io { dao.update(month.copy(salaryMinor = salaryMinor)) }
+
+    /** [category] is the group you picked, or null if you left it alone. */
+    fun edit(entry: Entry, title: String, amountMinor: Long, category: Category?) = io {
+        val renamed = normalize(title) != normalize(entry.title)
+        dao.update(
+            entry.copy(
+                title = title.trim(),
+                amountMinor = amountMinor,
+                category = if (entry.isIncome || (renamed && category == null)) null else category?.name ?: entry.category,
+            ),
+        )
+        if (category != null && !entry.isIncome) learn(title, category)
+        sortPending()
+    }
+
+    fun delete(entry: Entry) = io {
+        dao.delete(entry)
+        noticeChannel.send(Notice("Deleted ${entry.title}") { io { dao.insert(entry); sortPending() } })
+    }
+
+    /** Remembers the choice and moves every other expense with the same name. */
+    private suspend fun learn(title: String, category: Category) {
+        val key = normalize(title)
+        if (key.isEmpty()) return
+        dao.save(Correction(key, category.name, now()))
+        val same = dao.expenses().filter { normalize(it.title) == key }.map { it.id }
+        same.chunked(500).forEach { dao.setCategory(it, category.name) }
+    }
+
     private fun sortPending() {
         viewModelScope.launch(Dispatchers.Default) {
             sorting.withLock {

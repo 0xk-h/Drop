@@ -1,5 +1,6 @@
 package com.drop.expenses.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,7 +30,7 @@ fun Welcome(onStart: (Long) -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun HomeScreen(current: MonthSummary, money: MoneyFormat) {
+fun HomeScreen(current: MonthSummary, money: MoneyFormat, onEntry: (Entry) -> Unit, onSalary: () -> Unit) {
     LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
         item {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -45,7 +46,7 @@ fun HomeScreen(current: MonthSummary, money: MoneyFormat) {
                 )
                 Spacer(Modifier.height(16.dp))
                 Panel {
-                    AmountLine("Salary", money.full(current.month.salaryMinor))
+                    AmountLine("Salary", money.full(current.month.salaryMinor), Modifier.clickable(onClickLabel = "Fix salary", onClick = onSalary))
                     if (current.carriedMinor != 0L) AmountLine(
                         if (current.carriedMinor > 0) "Left over from last month" else "Overspent last month",
                         money.full(current.carriedMinor),
@@ -63,7 +64,7 @@ fun HomeScreen(current: MonthSummary, money: MoneyFormat) {
                 Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        items(current.entries.take(10), key = { it.id }) { EntryRow(it, money) }
+        items(current.entries.take(10), key = { it.id }) { EntryRow(it, money) { onEntry(it) } }
     }
 }
 

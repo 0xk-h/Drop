@@ -108,3 +108,42 @@ fun AddSheet(
         dismissButton = { TextButton({ confirming = false }) { Text("Cancel") } },
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditSheet(
+    entry: Entry,
+    onSave: (title: String, amount: Long, category: Category?) -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var title by rememberSaveable(entry.id) { mutableStateOf(entry.title) }
+    var amountText by rememberSaveable(entry.id) { mutableStateOf(plainAmount(entry.amountMinor)) }
+    var picked by rememberSaveable(entry.id) { mutableStateOf<Category?>(null) }
+    val amount = parseAmount(amountText)
+    val save = { if (amount != null && title.isNotBlank()) { onSave(title, amount, picked); onDismiss() } }
+
+    Sheet(onDismiss) {
+        NameField(title, { title = it }, if (entry.isIncome) "Name" else "Item")
+        AmountField(amountText, { amountText = it }, if (entry.isIncome) "Amount" else "Price", save)
+        if (!entry.isIncome) {
+            Text("Group", style = MaterialTheme.typography.titleMedium)
+            val shown = picked ?: entry.category?.let(Category::of)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Category.entries.forEach { c ->
+                    FilterChip(shown == c, { picked = c }, { Text("${c.emoji} ${c.label}") })
+                }
+            }
+            Text(
+                "Pick a different group and it's remembered for this item.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Button(save, enabled = amount != null && title.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        TextButton(
+            { onDelete(); onDismiss() },
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Delete") }
+    }
+}

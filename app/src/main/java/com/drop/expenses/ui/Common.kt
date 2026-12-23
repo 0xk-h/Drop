@@ -1,11 +1,15 @@
 package com.drop.expenses.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,9 +42,9 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-fun EntryRow(entry: Entry, money: MoneyFormat) {
+fun EntryRow(entry: Entry, money: MoneyFormat, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(if (entry.isIncome) "👤" else Category.of(entry.category).emoji, style = MaterialTheme.typography.titleLarge)
@@ -77,5 +81,21 @@ fun AmountField(value: String, onChange: (String) -> Unit, label: String, onDone
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         keyboardActions = androidx.compose.foundation.text.KeyboardActions { onDone() },
         modifier = modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+fun SalaryDialog(month: Month, onSave: (Long) -> Unit, onDismiss: () -> Unit) {
+    var text by rememberSaveable { mutableStateOf(plainAmount(month.salaryMinor)) }
+    val amount = parseAmount(text)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val save = { if (amount != null) { onSave(amount); onDismiss() } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Fix this month's salary") },
+        text = { AmountField(text, { text = it }, "Salary", save, Modifier.focusRequester(focus)) },
+        confirmButton = { TextButton(onClick = save, enabled = amount != null) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
