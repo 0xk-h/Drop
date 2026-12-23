@@ -31,7 +31,7 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-enum class Section(val label: String) { OVERVIEW("Overview"), GROUPS("Groups"), HISTORY("History") }
+enum class Section(val label: String) { OVERVIEW("Overview"), GROUPS("Groups"), TRENDS("Trends"), HISTORY("History") }
 
 private val SIDE = Modifier.padding(horizontal = EDGE)
 
@@ -64,6 +64,7 @@ fun AnalyticsScreen(
         when (section) {
             Section.OVERVIEW -> Overview(stats, money, onEntry)
             Section.GROUPS -> Groups(stats, money) { openGroup = it }
+            Section.TRENDS -> Trends(months, now, money)
             Section.HISTORY -> History(months, index, choose, money, onEntry)
         }
     }
@@ -323,6 +324,95 @@ private fun GroupDetail(
 
 @Composable
 private fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Ink.muted)
+
+// Trends
+
+@Composable
+private fun Trends(months: List<MonthSummary>, now: Long, money: MoneyFormat) {
+    val expenses = remember(months) { months.flatMap { it.expenses } }
+    val weekdays = remember(months) { weekdayAverages(months, now, ZoneId.systemDefault()) }
+    Page {
+        if (expenses.isEmpty()) {
+            item { Nothing("Trends appear once you've added a few expenses.") }
+            return@Page
+        }
+        item { MonthsPanel(months, money) }
+        val aWeekIn = now - months.first().month.startedAt >= 7 * 86_400_000L
+        if (aWeekIn && weekdays.any { it.second > 0 }) item { WeekdayPanel(weekdays, money) }
+        item {
+            Panel(SIDE, "Top items", "Added up across every month") {
+                itemTotals(expenses).take(8).forEach {
+                    ListRow(it.title, "${it.category.label} · ${count(it.count, "time")}", money.full(it.totalMinor), tile = { IconTile(it.category) })
+                }
+            }
+        }
+        val people = receivedByPerson(months.flatMap { it.entries })
+        if (people.isNotEmpty()) item {
+            Panel(SIDE, "Received from people", "Added up across every month") {
+                people.forEach { (name, total) ->
+                    val times = months.sumOf { m -> m.entries.count { it.isIncome && it.title.trim().equals(name.trim(), true) } }
+                    ListRow(name, count(times, "time"), money.full(total), amountColor = Ink.good, tile = { PersonTile(name) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthsPanel(months: List<MonthSummary>, money: MoneyFormat) {
+    val window = months.takeLast(8)
+    val finished = window.filter { it.month.endedAt != null }
+    var picked by remember(months.size) { mutableStateOf<Int?>(null) }
+    val average = finished.map { it.spentMinor }.average().takeIf { finished.isNotEmpty() }?.toLong()
+    Panel(SIDE, "Month by month") {
+        if (window.size == 1) {
+            Text("Your months get compared here once the next salary arrives.", color = Ink.muted, style = MaterialTheme.typography.bodyMedium)
+            return@Panel
+        }
+        val shown = picked?.let(window::get)
+        BigMoney(money.full(shown?.spentMinor ?: average ?: 0), MaterialTheme.typography.headlineMedium)
+        Quiet(shown?.let { "spent ${it.month.range()}" } ?: "spent in a typical finished month")
+        Spacer(Modifier.height(16.dp))
+        ColumnChart(
+            window.map { Column(dateOf(it.month.startedAt).short(), it.spentMinor) },
+            picked, { picked = if (picked == it) null else it }, money::axis,
+            window.joinToString(prefix = "Spent per month: ") { "${it.month.range()} ${money.full(it.spentMinor)}" },
+            average = average?.takeIf { finished.size > 1 }?.let { it to "Average ${money.axis(it)}" },
+        )
+        Spacer(Modifier.height(12.dp))
+        window.reversed().forEach { m ->
+            ListRow(
+                m.month.range(), "${money.full(m.month.salaryMinor + m.receivedMinor)} came in",
+                "${money.full(m.spentMinor)} spent",
+                under = {
+                    val kept = m.month.salaryMinor + m.receivedMinor - m.spentMinor
+                    Text(
+                        if (kept >= 0) "${money.full(kept)} kept" else "${money.full(-kept)} over",
+                        style = MaterialTheme.typography.bodySmall, color = if (kept >= 0) Ink.good else Ink.bad,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeekdayPanel(weekdays: List<Pair<java.time.DayOfWeek, Long>>, money: MoneyFormat) {
+    var picked by remember { mutableStateOf<Int?>(null) }
+    val top = weekdays.indices.maxBy { weekdays[it].second }
+    val shown = weekdays[picked ?: top]
+    fun name(style: TextStyle, day: java.time.DayOfWeek) = day.getDisplayName(style, Locale.getDefault())
+    Panel(SIDE, "By day of the week", "Average for each day, without rent and bills") {
+        BigMoney(money.full(round(shown.second)), MaterialTheme.typography.headlineMedium)
+        Quiet(if (picked == null) "on ${name(TextStyle.FULL, shown.first)}s, your priciest day" else "on a typical ${name(TextStyle.FULL, shown.first)}")
+        Spacer(Modifier.height(16.dp))
+        ColumnChart(
+            weekdays.map { Column(name(TextStyle.SHORT, it.first), it.second) },
+            picked ?: top, { picked = if (picked == it) null else it }, money::axis,
+            weekdays.joinToString { "${name(TextStyle.FULL, it.first)} ${money.full(round(it.second))}" }, height = 150.dp,
+        )
+    }
+}
 
 // History
 
