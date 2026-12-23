@@ -40,6 +40,6 @@ class LogicTest {
     }
 
     @Test fun `text without words is left as other`() {
-        listOf("", "123", "!!!", "😀").forEach { assertEquals(Category.OTHER, Sorter().sort(it).category) }
+        listOf("", "123", "!!!", "😀").forEach { assertEquals(Category.OTHER, Sorter(meaning = TestModel.matcher).sort(it).category) }
     }
 }

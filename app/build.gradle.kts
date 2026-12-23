@@ -15,6 +15,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+        // The bundled MiniLM model is quantised for 64-bit ARM, which covers current phones.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
@@ -30,11 +32,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    androidResources { noCompress += "onnx" }
 }
 
 kotlin { jvmToolchain(17) }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
+// Unit tests run on the desktop, so they need the desktop build of the same runtime.
+configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configureEach {
+    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime-android")
+}
 
 dependencies {
     implementation(libs.androidx.core.ktx)
@@ -48,6 +56,8 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
+    testImplementation(libs.onnxruntime.jvm)
 }
