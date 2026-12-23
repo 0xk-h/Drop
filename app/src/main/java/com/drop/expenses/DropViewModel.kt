@@ -1,7 +1,9 @@
 package com.drop.expenses
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.drop.expenses.data.*
@@ -32,7 +34,8 @@ data class Notice(val text: String, val undo: (() -> Unit)? = null)
 
 class DropViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = (app as DropApp).dao
-    private val currency = MutableStateFlow(localCurrency())
+    private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val currency = MutableStateFlow(prefs.getString("currency", null) ?: localCurrency())
 
     val state: StateFlow<UiState> = combine(dao.months(), dao.entries(), currency) { months, entries, code ->
         UiState(
@@ -104,6 +107,11 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
     fun delete(entry: Entry) = io {
         dao.delete(entry)
         noticeChannel.send(Notice("Deleted ${entry.title}") { io { dao.insert(entry); sortPending() } })
+    }
+
+    fun setCurrency(code: String) {
+        prefs.edit { putString("currency", code) }
+        currency.value = code
     }
 
     /** Remembers the choice and moves every other expense with the same name. */

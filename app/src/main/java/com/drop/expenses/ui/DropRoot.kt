@@ -1,7 +1,10 @@
 package com.drop.expenses.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
@@ -9,10 +12,15 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.drop.expenses.DropViewModel
+import java.util.Currency
+
+private val CURRENCIES = listOf("INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "JPY", "LKR", "MYR", "SGD")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -22,6 +30,7 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var fixingSalary by rememberSaveable { mutableStateOf(false) }
+    var pickingCurrency by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
     LaunchedEffect(vm) {
@@ -40,6 +49,7 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
         topBar = {
             TopAppBar(
                 title = { Text(if (analytics && current != null) "Analytics" else "Drop") },
+                actions = { TextButton({ pickingCurrency = true }) { Text(state.money.currency) } },
             )
         },
         bottomBar = {
@@ -80,4 +90,27 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
             onDismiss = { editingId = null },
         )
     }
+    if (pickingCurrency) CurrencyDialog(state.money.currency, vm::setCurrency) { pickingCurrency = false }
+}
+
+@Composable
+private fun CurrencyDialog(selected: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Currency") },
+        text = {
+            LazyColumn {
+                items((listOf(selected) + CURRENCIES).distinct()) { code ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(code); onDismiss() }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(code == selected, null, Modifier.padding(8.dp))
+                        Text("$code  ${Currency.getInstance(code).displayName}")
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }
