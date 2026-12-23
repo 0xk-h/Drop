@@ -450,6 +450,7 @@ private fun Trends(months: List<MonthSummary>, now: Long, money: MoneyFormat) {
             return@Page
         }
         item { MonthsPanel(months, money) }
+        if (months.size > 1) item { GroupsOverTime(months, money) }
         val aWeekIn = now - months.first().month.startedAt >= 7 * 86_400_000L
         if (aWeekIn && weekdays.any { it.second > 0 }) item { WeekdayPanel(weekdays, money) }
         item {
@@ -505,6 +506,37 @@ private fun MonthsPanel(months: List<MonthSummary>, money: MoneyFormat) {
                     )
                 },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupsOverTime(months: List<MonthSummary>, money: MoneyFormat) {
+    val window = months.takeLast(8)
+    val slices = remember(months) { window.map { slicesOf(it.expenses) } }
+    var picked by remember(months.size) { mutableStateOf<Int?>(null) }
+    // The joined neutral slice can go by different names in different months.
+    val legend = remember(slices) {
+        slices.flatten().groupBy { it.color }.map { (color, same) -> Slice(same.map { it.label }.distinct().singleOrNull() ?: "The rest", color, 0) }
+            .sortedBy { key -> CHART_ORDER.indexOfFirst { it.color == key.color }.let { if (it < 0) CHART_ORDER.size else it } }
+    }
+    Panel(SIDE, "Groups over time", "Tap a month to see its groups") {
+        ColumnChart(
+            window.mapIndexed { i, m -> Column(dateOf(m.month.startedAt).short(), m.spentMinor, slices[i]) },
+            picked, { picked = if (picked == it) null else it }, money::axis,
+            window.indices.joinToString(". ") { i -> "${window[i].month.range()}: " + slices[i].joinToString { "${it.label} ${money.full(it.amountMinor)}" } },
+            height = 220.dp,
+        )
+        Spacer(Modifier.height(14.dp))
+        val shown = picked?.let(window::getOrNull)
+        if (shown != null) {
+            Text(shown.month.range(), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(8.dp))
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (shown == null) legend.forEach { LegendKey(it.color, it.label) }
+            else slices[window.indexOf(shown)].forEach { LegendKey(it.color, "${it.label} ${money.full(it.amountMinor)}") }
         }
     }
 }

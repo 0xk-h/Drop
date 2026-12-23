@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -38,7 +39,8 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlin.math.pow
 
-data class Column(val label: String, val amountMinor: Long)
+/** [parts] stacks the bar in colours; they should add up to [amountMinor]. */
+data class Column(val label: String, val amountMinor: Long, val parts: List<Slice>? = null)
 
 /** Rounds up to a tidy top for the axis: 1, 2, 3, 4, 6, 8 or 10 times a power of ten. */
 fun axisTop(maxMinor: Long): Long {
@@ -97,7 +99,18 @@ fun ColumnChart(
             val bar = Path().apply {
                 addRoundRect(RoundRect(Rect(Offset(x, bottom - barHeight), Size(width, barHeight)), topLeft = radius, topRight = radius))
             }
-            drawPath(bar, if (selected == null || selected == i) Ink.mark else Ink.markQuiet)
+            val lit = selected == null || selected == i
+            if (column.parts == null) drawPath(bar, if (lit) Ink.mark else Ink.markQuiet) else clipPath(bar) {
+                val gap = 2.dp.toPx()
+                var from = bottom
+                column.parts.filter { it.amountMinor > 0 }.forEach { part ->
+                    val tall = barHeight * part.amountMinor / column.amountMinor
+                    // The gap sits under each part, except the one on the baseline.
+                    val shownTall = if (from == bottom) tall else (tall - gap).coerceAtLeast(1f)
+                    drawRect(part.color, Offset(x, from - tall), Size(width, shownTall), alpha = if (lit) 1f else 0.3f)
+                    from -= tall
+                }
+            }
         }
         drawLine(Ink.line, Offset(left, bottom), Offset(size.width, bottom), 1.dp.toPx())
 
