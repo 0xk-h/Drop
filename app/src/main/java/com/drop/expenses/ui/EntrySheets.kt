@@ -8,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
@@ -18,7 +20,7 @@ import com.drop.expenses.data.*
 private fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp),
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
@@ -26,16 +28,10 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-private fun NameField(value: String, onChange: (String) -> Unit, label: String) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { if (it.length <= 80) onChange(it) },
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-        modifier = Modifier.fillMaxWidth(),
-    )
-}
+private fun NameField(value: String, onChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) = DropField(
+    value, { if (it.length <= 80) onChange(it) }, label, modifier,
+    KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -67,23 +63,23 @@ fun AddSheet(
         }
     }
 
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (!isSalary) focus.requestFocus() }
+
     Sheet(onDismiss) {
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            SegmentedButton(!received, { received = false }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("− Spent") }
-            SegmentedButton(received, { received = true }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("+ Received") }
-        }
+        PillTabs(listOf(false to "− Spent", true to "+ Received"), received, { received = it })
         if (received) {
             Text("From who?", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!salary, { salary = false }, { Text("A person") })
-                FilterChip(salary, { salary = true }, { Text("Salary") })
+                Chip("A person", !salary) { salary = false }
+                Chip("Salary", salary) { salary = true }
             }
         }
-        if (!isSalary) NameField(name, { name = it }, if (received) "Name" else "Item")
+        if (!isSalary) NameField(name, { name = it }, if (received) "Name" else "Item", Modifier.focusRequester(focus))
         if (received && !salary) {
             val matches = people.filter { it.contains(name.trim(), ignoreCase = true) && !it.equals(name.trim(), ignoreCase = true) }.take(5)
             if (matches.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                matches.forEach { SuggestionChip({ name = it }, { Text(it) }) }
+                matches.forEach { Chip(it, false) { name = it } }
             }
         }
         AmountField(amountText, { amountText = it }, if (received) "Amount" else "Price", submit)
@@ -91,7 +87,7 @@ fun AddSheet(
             "This ends the current month and starts a new one.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(submit, enabled = ready, modifier = Modifier.fillMaxWidth()) { Text(if (isSalary) "Start new month" else "Save") }
+        MainButton(if (isSalary) "Start new month" else "Save", ready) { submit() }
     }
 
     if (confirming && amount != null) AlertDialog(
@@ -131,7 +127,7 @@ fun EditSheet(
             val shown = picked ?: entry.category?.let(Category::of)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Category.entries.forEach { c ->
-                    FilterChip(shown == c, { picked = c }, { Text("${c.emoji} ${c.label}") })
+                    Chip(c.label, shown == c, c) { picked = c }
                 }
             }
             Text(
@@ -139,7 +135,7 @@ fun EditSheet(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Button(save, enabled = amount != null && title.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Save") }
+        MainButton("Save", amount != null && title.isNotBlank()) { save() }
         TextButton(
             { onDelete(); onDismiss() },
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),

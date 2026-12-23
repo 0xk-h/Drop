@@ -37,22 +37,12 @@ class LogicTest {
 
     @Test fun `money from one person is added up whatever the capitals`() {
         val summary = summarize(listOf(Month(1, day(0), 0)), listOf(receive(1, "Rahul", 100), receive(1, "rahul ", 50), receive(1, "Anu", 200)))
-        assertEquals(listOf("Anu" to 200L, "Rahul" to 150L), summary.single().byPerson)
-    }
-
-    @Test fun `every expense lands in exactly one bar`() {
-        val entries = listOf(spend(1, 10, day(0)), spend(1, 20, day(3)), spend(1, 5, day(3)))
-        val short = summarize(listOf(Month(1, day(0), 0)), entries).single()
-        assertEquals(listOf(10L, 0L, 0L, 25L, 0L), spendingOverTime(short, day(4), ZoneOffset.UTC).map { it.amountMinor })
-        val long = summarize(listOf(Month(1, day(0), 0, day(80))), entries + spend(1, 7, day(80))).single()
-        val weeks = spendingOverTime(long, day(200), ZoneOffset.UTC)
-        assertEquals(12, weeks.size)
-        assertEquals(42L, weeks.sumOf { it.amountMinor })
+        assertEquals(listOf("Anu" to 200L, "Rahul" to 150L), receivedByPerson(summary.single().entries))
     }
 
     @Test fun `axis tops are tidy and never below the data`() {
         for (n in listOf(0L, 1L, 100L, 101L, 999L, 1000L, 1001L, 45_000L, 123_456_789L)) assertTrue("$n", axisTop(n) >= n)
-        assertEquals(50_000L, axisTop(45_000))
+        assertEquals(60_000L, axisTop(45_000))
     }
 
     @Test fun `a correction beats the rules and the newest one wins`() {
@@ -63,5 +53,58 @@ class LogicTest {
 
     @Test fun `text without words is left as other`() {
         listOf("", "123", "!!!", "😀").forEach { assertEquals(Category.OTHER, Sorter(meaning = TestModel.matcher).sort(it).category) }
+    }
+
+    private val lastMonth = Month(1, day(0), 0, day(30))
+    private fun stats(entries: List<Entry>, now: Int, end: Int? = null): MonthStats {
+        val months = summarize(listOf(lastMonth, Month(2, day(30), 0, end?.let(::day))), entries)
+        return MonthStats(months[1], months[0], day(now), ZoneOffset.UTC)
+    }
+
+    @Test fun `a running month is compared with the same days of the last one`() {
+        val entries = listOf(spend(1, 100, day(1)), spend(1, 900, day(20)), spend(2, 150, day(31)))
+        val running = stats(entries, now = 34)
+        assertEquals(5, running.days)
+        assertEquals(50L, running.changeMinor)
+        assertEquals(100L, running.groups.single().beforeMinor)
+        assertEquals(-850L, stats(entries, now = 90, end = 34).changeMinor)
+    }
+
+    @Test fun `daily figures add up to the month`() {
+        val s = stats(listOf(spend(2, 10, day(30)), spend(2, 20, day(33)), spend(2, 5, day(33))), now = 34)
+        assertEquals(listOf(10L, 0L, 0L, 25L, 0L), s.daily)
+        assertEquals(3, s.quietDays)
+        assertEquals(3, s.biggestDay?.index)
+        assertEquals(2, s.entriesOn(3).size)
+    }
+
+    @Test fun `insights point out rises, falls and repeats`() {
+        val entries = listOf(
+            spend(1, 5000, day(1), Category.TRAVEL), spend(1, 100, day(1)),
+            spend(2, 700, day(31)), spend(2, 700, day(32)), spend(2, 700, day(33)),
+        )
+        val s = stats(entries, now = 34)
+        val text = s.insights { "$it" }.map { it.text }
+        assertTrue("$text", "Food is 2000 higher than by this point last month." in text)
+        assertTrue("$text", "Travel is 5000 lower than by this point last month." in text)
+        assertTrue("$text", "You bought x 3 times, 2100 in total." in text)
+        assertTrue(stats(emptyList(), now = 34).insights { "$it" }.isEmpty())
+    }
+
+    @Test fun `weekday averages count quiet days and skip rent`() {
+        // 1 January 2026 is a Thursday; two weeks hold two of each day, plus a third Thursday.
+        val month = summarize(
+            listOf(Month(1, day(0), 0, day(14))),
+            listOf(spend(1, 300, day(0)), spend(1, 9000, day(0), Category.RENT), spend(1, 50, day(1))),
+        )
+        val byDay = weekdayAverages(month, day(14), ZoneOffset.UTC).toMap()
+        assertEquals(100L, byDay[java.time.DayOfWeek.THURSDAY])
+        assertEquals(25L, byDay[java.time.DayOfWeek.FRIDAY])
+        assertEquals(0L, byDay[java.time.DayOfWeek.MONDAY])
+    }
+
+    @Test fun `same item is added up whatever the capitals`() {
+        val items = itemTotals(listOf(spend(1, 10).copy(title = "Uber"), spend(1, 20).copy(title = "uber "), spend(1, 25).copy(title = "ola")))
+        assertEquals(listOf("Uber" to 30L, "ola" to 25L), items.map { it.title to it.totalMinor })
     }
 }

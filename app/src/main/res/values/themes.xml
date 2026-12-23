@@ -1,4 +1,7 @@
 <resources>
-    <style name="Theme.Drop" parent="android:Theme.Material.Light.NoActionBar" />
+    <color name="ink">#0B1018</color>
     <color name="ic_launcher_background">#2370CD</color>
+    <style name="Theme.Drop" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+    </style>
 </resources>
