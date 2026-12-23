@@ -1,5 +1,7 @@
 package com.drop.expenses.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
@@ -28,7 +31,7 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-enum class Section(val label: String) { OVERVIEW("Overview"), HISTORY("History") }
+enum class Section(val label: String) { OVERVIEW("Overview"), GROUPS("Groups"), HISTORY("History") }
 
 private val SIDE = Modifier.padding(horizontal = EDGE)
 
@@ -42,17 +45,25 @@ fun AnalyticsScreen(
 ) {
     // Null follows the running month, so starting a new one moves the screen along.
     var chosenId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var openGroup by rememberSaveable { mutableStateOf<Category?>(null) }
     val index = months.indexOfFirst { it.month.id == chosenId }.takeIf { it >= 0 } ?: months.lastIndex
     val choose = { i: Int -> chosenId = months[i].month.id.takeIf { i != months.lastIndex } }
     val now = remember(months) { System.currentTimeMillis() }
     val stats = remember(months, index) { MonthStats(months[index], months.getOrNull(index - 1), now, ZoneId.systemDefault()) }
 
+    openGroup?.let { group ->
+        BackHandler { openGroup = null }
+        GroupDetail(group, months, index, stats, money, onEntry, choose) { openGroup = null }
+        return
+    }
+
     Column {
         Text("Analytics", SIDE.padding(top = 14.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineMedium)
         PillTabs(Section.entries.map { it to it.label }, section, onSection, SIDE)
-        if (section == Section.OVERVIEW) MonthPager(months, index, choose) else Spacer(Modifier.height(12.dp))
+        if (section == Section.OVERVIEW || section == Section.GROUPS) MonthPager(months, index, choose) else Spacer(Modifier.height(12.dp))
         when (section) {
             Section.OVERVIEW -> Overview(stats, money, onEntry)
+            Section.GROUPS -> Groups(stats, money) { openGroup = it }
             Section.HISTORY -> History(months, index, choose, money, onEntry)
         }
     }
@@ -198,6 +209,120 @@ private fun CalendarPanel(stats: MonthStats, money: MoneyFormat, onEntry: (Entry
         }
     }
 }
+
+// Groups
+
+@Composable
+private fun Groups(stats: MonthStats, money: MoneyFormat, onOpen: (Category) -> Unit) {
+    val spent = stats.summary.spentMinor
+    Page {
+        if (stats.groups.isEmpty()) {
+            item { Nothing("Nothing spent in this month.") }
+            return@Page
+        }
+        item {
+            Panel(SIDE) {
+                Text(
+                    "${count(stats.groups.size, "group")}, ${count(stats.summary.expenses.size, "expense")}",
+                    style = MaterialTheme.typography.bodyMedium, color = Ink.muted,
+                )
+                BigMoney(money.full(spent), MaterialTheme.typography.displaySmall)
+                Spacer(Modifier.height(16.dp))
+                val totals = stats.groups.associate { it.category to it.totalMinor }
+                val named = CHART_ORDER.mapNotNull { c -> totals[c]?.let { c.color to it } }
+                val rest = totals.filterKeys { it !in CHART_ORDER }.values.sum()
+                SplitBar(
+                    named + (Category.OTHER.color to rest),
+                    stats.groups.joinToString { "${it.category.label} ${percent(it.totalMinor, spent)}" },
+                )
+                Spacer(Modifier.height(10.dp))
+                stats.groups.forEach { group ->
+                    ListRow(
+                        group.category.label,
+                        "${percent(group.totalMinor, spent)} · ${count(group.entries.size, "expense")}",
+                        money.full(group.totalMinor),
+                        Modifier.clickable(onClickLabel = "Open ${group.category.label}") { onOpen(group.category) },
+                        tile = { IconTile(group.category) },
+                        under = group.beforeMinor?.let { before -> { Change(group.totalMinor - before, money) } },
+                    )
+                }
+                if (stats.changeMinor != null) Text(
+                    if (stats.running) "Arrows compare with this point last month." else "Arrows compare with the month before.",
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Ink.muted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupDetail(
+    group: Category,
+    months: List<MonthSummary>,
+    index: Int,
+    stats: MonthStats,
+    money: MoneyFormat,
+    onEntry: (Entry) -> Unit,
+    choose: (Int) -> Unit,
+    onBack: () -> Unit,
+) {
+    val entries = stats.summary.expenses.filter { Category.of(it.category) == group }
+    val total = entries.total()
+    val before = stats.groups.find { it.category == group }?.beforeMinor
+    Column {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = EDGE, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            Spacer(Modifier.width(4.dp))
+            IconTile(group, 36)
+            Spacer(Modifier.width(12.dp))
+            Text(group.label, style = MaterialTheme.typography.headlineSmall)
+        }
+        MonthPager(months, index, choose)
+        Page {
+            item {
+                Panel(SIDE) {
+                    Text("Spent on ${group.label.lowercase()}", style = MaterialTheme.typography.bodyMedium, color = Ink.muted)
+                    BigMoney(money.full(total), MaterialTheme.typography.displayMedium)
+                    if (before != null) Change(total - before, money, if (stats.running) " vs this point last month" else " vs the month before")
+                    if (months.size > 1) {
+                        val from = (index - 5).coerceIn(0, maxOf(0, months.size - 6))
+                        val window = months.subList(from, minOf(months.size, from + 6))
+                        val sums = window.map { m -> m.expenses.filter { Category.of(it.category) == group }.total() }
+                        Spacer(Modifier.height(18.dp))
+                        ColumnChart(
+                            window.mapIndexed { i, m -> Column(dateOf(m.month.startedAt).short(), sums[i]) },
+                            index - from, { choose(from + it) }, money::axis,
+                            window.indices.joinToString(prefix = "Per month: ") { "${window[it].month.range()} ${money.full(sums[it])}" },
+                            height = 150.dp,
+                        )
+                    }
+                }
+            }
+            if (entries.isEmpty()) {
+                item { Nothing("Nothing in this group in this month.") }
+                return@Page
+            }
+            item {
+                Row(SIDE.height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
+                    StatTile("Share of spending", percent(total, stats.summary.spentMinor), "of ${money.full(stats.summary.spentMinor)}", Modifier.weight(1f))
+                    StatTile("Average", money.full(round(total / entries.size)), "across ${count(entries.size, "expense")}", Modifier.weight(1f))
+                }
+            }
+            val items = itemTotals(entries)
+            if (items.size < entries.size) item {
+                Panel(SIDE, "Where it went") {
+                    items.take(6).forEach { ListRow(it.title, count(it.count, "time"), money.full(it.totalMinor), under = { Quiet(percent(it.totalMinor, total)) }) }
+                }
+            }
+            item {
+                Panel(SIDE, "Every expense") { entries.forEach { EntryRow(it, money, date = true) { onEntry(it) } } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Ink.muted)
 
 // History
 
