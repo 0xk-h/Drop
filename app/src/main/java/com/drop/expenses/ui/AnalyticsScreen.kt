@@ -1,6 +1,7 @@
 package com.drop.expenses.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -9,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
@@ -31,7 +33,7 @@ import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 
-enum class Section(val label: String) { OVERVIEW("Overview"), GROUPS("Groups"), TRENDS("Trends"), HISTORY("History") }
+enum class Section(val label: String) { OVERVIEW("Overview"), GROUPS("Groups"), HABITS("Habits"), TRENDS("Trends"), HISTORY("History") }
 
 private val SIDE = Modifier.padding(horizontal = EDGE)
 
@@ -60,10 +62,11 @@ fun AnalyticsScreen(
     Column {
         Text("Analytics", SIDE.padding(top = 14.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineMedium)
         PillTabs(Section.entries.map { it to it.label }, section, onSection, SIDE)
-        if (section == Section.OVERVIEW || section == Section.GROUPS) MonthPager(months, index, choose) else Spacer(Modifier.height(12.dp))
+        if (section != Section.TRENDS && section != Section.HISTORY) MonthPager(months, index, choose) else Spacer(Modifier.height(12.dp))
         when (section) {
             Section.OVERVIEW -> Overview(stats, money, onEntry)
             Section.GROUPS -> Groups(stats, money) { openGroup = it }
+            Section.HABITS -> Habits(stats, money)
             Section.TRENDS -> Trends(months, now, money)
             Section.HISTORY -> History(months, index, choose, money, onEntry)
         }
@@ -336,6 +339,104 @@ private fun GroupDetail(
 
 @Composable
 private fun Quiet(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = Ink.muted)
+
+// Habits
+
+@Composable
+private fun Habits(stats: MonthStats, money: MoneyFormat) {
+    val expenses = stats.summary.expenses
+    val everyday = expenses.filter { it.isEveryday() }
+    Page {
+        if (expenses.isEmpty()) {
+            item { Nothing("Nothing spent in this month.") }
+            return@Page
+        }
+        item { FixedPanel(everyday.total(), stats.summary.spentMinor, money) }
+        if (stats.weekly.size > 1) item {
+            PickPanel(
+                "Week by week", "Counted from the day the month started",
+                stats.weekly.mapIndexed { i, amount ->
+                    val last = minOf(stats.days, i * 7 + 7) - 1
+                    Bar(stats.date(i * 7).short(), amount, "spent ${stats.date(i * 7).short()} – ${stats.date(last).short()}")
+                },
+                money,
+            )
+        }
+        item {
+            PickPanel(
+                "Time of day", "Going by when you added each expense",
+                byDayPart(expenses, ZoneId.systemDefault()).map { (part, list) ->
+                    Bar(part.label, list.total(), "${part.hours}, ${count(list.size, "expense")}")
+                },
+                money,
+            )
+        }
+        if (everyday.isNotEmpty()) item {
+            PickPanel(
+                "Small buys and big ones", "What each price range adds up to, without rent and bills",
+                sizeBands(everyday).map { band ->
+                    val from = money.axis(band.fromMinor)
+                    val to = band.toMinor?.let(money::axis)
+                    Bar(
+                        when { band.fromMinor == 0L -> "<$to"; to == null -> "$from+"; else -> "$from–$to" }, band.entries.total(),
+                        count(band.entries.size, "expense") + when {
+                            band.fromMinor == 0L -> " under $to"
+                            to == null -> " of $from or more"
+                            else -> " from $from to $to"
+                        },
+                    )
+                },
+                money,
+            )
+        }
+        item {
+            Row(SIDE.height(IntrinsicSize.Min), Arrangement.spacedBy(12.dp)) {
+                StatTile("Longest no-spend run", count(stats.longestQuietRun, "day"), "in a row", Modifier.weight(1f))
+                StatTile("Expenses a day", "%.1f".format(expenses.size.toFloat() / stats.days), "on average", Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FixedPanel(everyday: Long, spent: Long, money: MoneyFormat) {
+    val fixed = spent - everyday
+    Panel(SIDE, "Fixed and everyday", "Rent and bills, against everything else") {
+        SplitBar(
+            listOf(Ink.before to fixed, Ink.mark to everyday),
+            "Rent and bills ${percent(fixed, spent)}, everyday ${percent(everyday, spent)}",
+        )
+        Spacer(Modifier.height(12.dp))
+        listOf(Triple(Ink.before, "Rent and bills", fixed), Triple(Ink.mark, "Everyday", everyday)).forEach { (color, label, amount) ->
+            Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).background(color, CircleShape))
+                Spacer(Modifier.width(10.dp))
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Quiet(percent(amount, spent))
+                Spacer(Modifier.width(12.dp))
+                Text(money.full(amount), style = MaterialTheme.typography.titleSmall)
+            }
+        }
+    }
+}
+
+private data class Bar(val label: String, val amountMinor: Long, val detail: String)
+
+/** Bars with the figures for one of them written above: the tallest, until you tap another. */
+@Composable
+private fun PickPanel(title: String, note: String, bars: List<Bar>, money: MoneyFormat) {
+    var picked by remember(bars) { mutableStateOf<Int?>(null) }
+    val shown = picked ?: bars.indices.maxBy { bars[it].amountMinor }
+    Panel(SIDE, title, note) {
+        BigMoney(money.full(bars[shown].amountMinor), MaterialTheme.typography.headlineMedium)
+        Quiet(bars[shown].detail)
+        Spacer(Modifier.height(16.dp))
+        ColumnChart(
+            bars.map { Column(it.label, it.amountMinor) }, shown, { picked = it }, money::axis,
+            bars.joinToString { "${it.label} ${money.full(it.amountMinor)}" }, height = 150.dp,
+        )
+    }
+}
 
 // Trends
 

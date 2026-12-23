@@ -19,7 +19,7 @@ data class ItemTotal(val title: String, val category: Category, val count: Int, 
 
 /** Rent and bills land on fixed dates, so they'd drown out everyday habits. */
 private val FIXED = setOf(Category.RENT, Category.BILLS)
-private fun Entry.isEveryday() = !isIncome && Category.of(category) !in FIXED
+fun Entry.isEveryday() = !isIncome && Category.of(category) !in FIXED
 
 /**
  * One month in detail, next to the month before. While a month is running it's only compared
@@ -61,6 +61,14 @@ class MonthStats(val summary: MonthSummary, previous: MonthSummary?, private val
         }.groupBy { Category.of(it.category) }.filterKeys { c -> groups.none { it.category == c } }
         groups.mapNotNull { g -> g.beforeMinor?.let { g.category to g.totalMinor - it } } + gone.map { it.key to -it.value.total() }
     }
+
+    val weekly: List<Long> get() = daily.chunked(7) { it.sum() }
+
+    /** The most days in a row without spending. */
+    val longestQuietRun: Int = daily.fold(0 to 0) { (best, run), amount ->
+        val now = if (amount == 0L) run + 1 else 0
+        maxOf(best, now) to now
+    }.first
 
     fun date(day: Int): LocalDate = firstDay.plusDays(day.toLong())
     fun entriesOn(day: Int): List<Entry> = summary.entries.filter { dateAt(it.at, zone) == date(day) }
@@ -142,4 +150,43 @@ fun weekdayAverages(months: List<MonthSummary>, now: Long, zone: ZoneId): List<P
     val occurrences = dates.groupingBy { it.dayOfWeek }.eachCount()
     val totals = months.flatMap { it.expenses }.filter { it.isEveryday() }.groupBy { dateAt(it.at, zone).dayOfWeek }
     return DayOfWeek.entries.map { it to totals[it].orEmpty().total() / (occurrences[it] ?: 1) }
+}
+
+enum class DayPart(val label: String, val hours: String) {
+    MORNING("Morning", "5 am to noon"),
+    AFTERNOON("Afternoon", "noon to 5 pm"),
+    EVENING("Evening", "5 pm to 10 pm"),
+    NIGHT("Night", "10 pm to 5 am");
+
+    companion object {
+        fun of(hour: Int) = when (hour) {
+            in 5..11 -> MORNING
+            in 12..16 -> AFTERNOON
+            in 17..21 -> EVENING
+            else -> NIGHT
+        }
+    }
+}
+
+fun byDayPart(expenses: List<Entry>, zone: ZoneId): List<Pair<DayPart, List<Entry>>> {
+    val parts = expenses.groupBy { DayPart.of(Instant.ofEpochMilli(it.at).atZone(zone).hour) }
+    return DayPart.entries.map { it to parts[it].orEmpty() }
+}
+
+/** Expenses from [fromMinor] up to, but not including, [toMinor]. The last band has no top. */
+data class SizeBand(val fromMinor: Long, val toMinor: Long?, val entries: List<Entry>)
+
+/** 1, 2, 5, 10, 20, 50 and so on, in whole rupees or dollars. */
+private val TIDY = generateSequence(100L) { it * 10 }.take(9).flatMap { listOf(it, it * 2, it * 5) }.toList()
+
+/** Five bands around the typical expense, so they fit any currency. */
+fun sizeBands(expenses: List<Entry>): List<SizeBand> {
+    if (expenses.isEmpty()) return emptyList()
+    val typical = expenses.map { it.amountMinor }.sorted()[expenses.size / 2]
+    val middle = TIDY.indexOfFirst { it >= typical }.let { if (it < 0) TIDY.lastIndex else it }.coerceIn(1, TIDY.size - 3)
+    val edges = listOf(0L) + TIDY.subList(middle - 1, middle + 3)
+    return edges.mapIndexed { i, from ->
+        val to = edges.getOrNull(i + 1)
+        SizeBand(from, to, expenses.filter { it.amountMinor >= from && (to == null || it.amountMinor < to) })
+    }
 }

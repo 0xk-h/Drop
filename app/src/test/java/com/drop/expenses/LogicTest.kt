@@ -114,4 +114,26 @@ class LogicTest {
         assertEquals(listOf(0, 2, 2, 3, 3), listOf(0f, 0.25f, 0.7f, 0.76f, 1f).map { sliceAt(amounts, it) })
         assertNull(sliceAt(listOf(0L), 0.5f))
     }
+
+    @Test fun `weeks and no-spend runs follow the days`() {
+        val s = stats(listOf(spend(2, 10, day(30)), spend(2, 20, day(34)), spend(2, 5, day(38))), now = 39)
+        assertEquals(listOf(30L, 5L), s.weekly)
+        assertEquals(3, s.longestQuietRun)
+    }
+
+    @Test fun `every expense falls in one part of the day`() {
+        val midnight = Instant.parse("2026-01-01T00:00:00Z")
+        val entries = (0..23).map { spend(1, 1, midnight.plusSeconds(it * 3600L).toEpochMilli()) }
+        assertEquals(listOf(7, 5, 5, 7), byDayPart(entries, ZoneOffset.UTC).map { it.second.size })
+    }
+
+    @Test fun `every expense falls in one price band`() {
+        val entries = listOf(50L, 100L, 25_000L, 30_000L, 50_000L, 100_000L, 9_000_000_000L).map { spend(1, it) }
+        val bands = sizeBands(entries)
+        assertEquals(entries.size, bands.sumOf { it.entries.size })
+        assertEquals(listOf(0L, 20_000L, 50_000L, 100_000L, 200_000L), bands.map { it.fromMinor })
+        assertEquals(1, sizeBands(listOf(spend(1, 1))).sumOf { it.entries.size })
+        assertEquals(1, sizeBands(listOf(spend(1, 999_999_999_999L))).sumOf { it.entries.size })
+        assertTrue(sizeBands(emptyList()).isEmpty())
+    }
 }
