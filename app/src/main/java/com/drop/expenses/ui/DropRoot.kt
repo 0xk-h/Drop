@@ -16,6 +16,16 @@ import com.drop.expenses.DropViewModel
 fun DropRoot(vm: DropViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     var adding by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+
+    LaunchedEffect(vm) {
+        vm.notices.collect { notice ->
+            val result = snackbar.showSnackbar(
+                notice.text, if (notice.undo != null) "Undo" else null, duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) notice.undo?.invoke()
+        }
+    }
     if (!state.loaded) return
 
     val current = state.current
@@ -28,6 +38,7 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
         floatingActionButton = {
             if (current != null) FloatingActionButton({ adding = true }) { Icon(Icons.Filled.Add, "Add") }
         },
+        snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Box(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             when {
@@ -38,6 +49,12 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
     }
 
     if (current != null) {
-        if (adding) AddSheet(vm::addExpense) { adding = false }
+        if (adding) AddSheet(
+            current, state.people, state.money,
+            onExpense = { title, amount -> vm.addExpense(title, amount) },
+            onIncome = { person, amount -> vm.addIncome(person, amount) },
+            onSalary = { vm.startMonth(it) },
+            onDismiss = { adding = false },
+        )
     }
 }

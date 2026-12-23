@@ -11,6 +11,7 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -20,10 +21,14 @@ data class UiState(
     val loaded: Boolean = false,
     /** Oldest first; the last one is running. */
     val months: List<MonthSummary> = emptyList(),
+    /** Everyone you've received money from, most recent first. */
+    val people: List<String> = emptyList(),
     val money: MoneyFormat = MoneyFormat("USD"),
 ) {
     val current get() = months.lastOrNull()
 }
+
+data class Notice(val text: String, val undo: (() -> Unit)? = null)
 
 class DropViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = (app as DropApp).dao
@@ -33,9 +38,13 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
         UiState(
             loaded = true,
             months = summarize(months, entries),
+            people = entries.filter { it.isIncome }.map { it.title }.distinctBy { it.lowercase() },
             money = MoneyFormat(code),
         )
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, UiState())
+
+    private val noticeChannel = Channel<Notice>(Channel.BUFFERED)
+    val notices = noticeChannel.receiveAsFlow()
 
     /** Takes a moment to load, so expenses are saved first and sorted when it's ready. */
     private val meaning = viewModelScope.async(Dispatchers.Default) {
@@ -64,8 +73,16 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
         sortPending()
     }
 
+    fun addIncome(person: String, amountMinor: Long) = io {
+        val month = dao.openMonth() ?: return@io
+        dao.insert(Entry(monthId = month.id, title = person.trim(), amountMinor = amountMinor, isIncome = true, at = now()))
+    }
+
     fun startMonth(salaryMinor: Long) = io {
-        if (dao.openMonth() == null) dao.startMonth(salaryMinor, now())
+        val started = dao.startMonth(salaryMinor, now())
+        if (started.previousId != null) {
+            noticeChannel.send(Notice("New month started") { io { dao.undoStart(started) } })
+        }
     }
 
     private fun sortPending() {
