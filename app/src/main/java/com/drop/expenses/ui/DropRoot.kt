@@ -57,7 +57,7 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
         Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
             if (current == null || !analytics) Header(state.money.currency) { pickingCurrency = true }
             when {
-                current == null -> Welcome(vm::startMonth)
+                current == null -> Welcome { vm.startMonth(it) }
                 analytics -> AnalyticsScreen(state.months, state.money, section, { section = it }) { editingId = it.id }
                 else -> HomeScreen(state.months, state.money, { editingId = it.id }, { fixingSalary = true }) {
                     section = Section.HISTORY
@@ -69,18 +69,18 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
 
     if (current != null) {
         if (adding) AddSheet(
-            current, state.people, state.money,
-            onExpense = { title, amount -> vm.addExpense(title, amount) },
-            onIncome = { person, amount -> vm.addIncome(person, amount) },
-            onSalary = { vm.startMonth(it) },
+            state.months, state.people, state.money,
+            onExpense = { title, amount, date -> vm.addExpense(title, amount, date) },
+            onIncome = { person, amount, date -> vm.addIncome(person, amount, date) },
+            onSalary = { amount, date -> vm.startMonth(amount, date) },
             onDismiss = { adding = false },
         )
         if (fixingSalary) SalaryDialog(current.month, { vm.setSalary(current.month, it) }) { fixingSalary = false }
     }
     state.months.firstNotNullOfOrNull { m -> m.entries.find { it.id == editingId } }?.let { entry ->
         EditSheet(
-            entry,
-            onSave = { title, amount, category -> vm.edit(entry, title, amount, category) },
+            entry, state.months,
+            onSave = { title, amount, category, date -> vm.edit(entry, title, amount, category, date) },
             onDelete = { vm.delete(entry) },
             onDismiss = { editingId = null },
         )

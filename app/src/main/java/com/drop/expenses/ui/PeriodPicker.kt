@@ -120,8 +120,8 @@ private fun Choice(name: String, dates: String, on: Boolean, onClick: () -> Unit
 }
 
 /** The date picker works in UTC midnights, whatever the phone's time zone. */
-private fun LocalDate.toPicker() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-private fun Long.fromPicker(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
+fun LocalDate.toPicker() = atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+fun Long.fromPicker(): LocalDate = Instant.ofEpochMilli(this).atZone(ZoneOffset.UTC).toLocalDate()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -188,4 +188,17 @@ class LogicTest {
         assertEquals(3L, typical(buckets(listOf(1, 2), from, Grain.WEEK), Grain.WEEK))
         for (days in 2..3000) assertTrue("$days", grainsFor(days).isNotEmpty())
     }
+
+    @Test fun `a dated entry goes to the salary month it falls in`() {
+        val months = listOf(Month(1, day(0), 0, day(10)), Month(2, day(10), 0))
+        val early = java.time.LocalTime.of(1, 0)
+        fun put(n: Long) = months.place(date("2026-01-01").plusDays(n), early, ZoneOffset.UTC).let { it.first.id to it.second }
+        assertEquals(1L, put(9).first)
+        assertEquals(day(9) - 9 * 3_600_000L, put(9).second)
+        assertEquals("salary day is the new month's, from the moment it began", 2L to day(10), put(10))
+        assertEquals(2L, put(12).first)
+        assertEquals("nothing goes before the first month", 1L to day(0), put(-5))
+        for (n in -5L..12L) assertEquals(put(n).first, months.monthAt(put(n).second)?.id)
+        assertNull(months.monthAt(day(-1)))
+    }
 }

@@ -8,6 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.drop.expenses.data.*
 import com.drop.expenses.sort.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Currency
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -70,19 +74,23 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
         sortPending() // anything left over if the app was closed mid-sort
     }
 
-    fun addExpense(title: String, amountMinor: Long) = io {
-        val month = dao.openMonth() ?: return@io
-        dao.insert(Entry(monthId = month.id, title = title.trim(), amountMinor = amountMinor, isIncome = false, at = now()))
+    /** A null [date] is today. */
+    fun addExpense(title: String, amountMinor: Long, date: LocalDate? = null) = io {
+        add(title, amountMinor, isIncome = false, date)
         sortPending()
     }
 
-    fun addIncome(person: String, amountMinor: Long) = io {
-        val month = dao.openMonth() ?: return@io
-        dao.insert(Entry(monthId = month.id, title = person.trim(), amountMinor = amountMinor, isIncome = true, at = now()))
+    fun addIncome(person: String, amountMinor: Long, date: LocalDate? = null) = io { add(person, amountMinor, isIncome = true, date) }
+
+    private suspend fun add(title: String, amountMinor: Long, isIncome: Boolean, date: LocalDate?) {
+        val months = dao.allMonths().ifEmpty { return }
+        val (month, at) = months.place(date ?: LocalDate.now(), LocalTime.now(), zone)
+        dao.insert(Entry(monthId = month.id, title = title.trim(), amountMinor = amountMinor, isIncome = isIncome, at = at))
     }
 
-    fun startMonth(salaryMinor: Long) = io {
-        val started = dao.startMonth(salaryMinor, now())
+    fun startMonth(salaryMinor: Long, date: LocalDate? = null) = io {
+        val at = if (date == null || date >= LocalDate.now()) now() else millisAt(date, LocalTime.MIN, zone)
+        val started = dao.startMonth(salaryMinor, at)
         if (started.previousId != null) {
             noticeChannel.send(Notice("New month started") { io { dao.undoStart(started) } })
         }
@@ -90,13 +98,17 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSalary(month: Month, salaryMinor: Long) = io { dao.update(month.copy(salaryMinor = salaryMinor)) }
 
-    /** [category] is the group you picked, or null if you left it alone. */
-    fun edit(entry: Entry, title: String, amountMinor: Long, category: Category?) = io {
+    /** [category] and [date] are what you picked, or null if you left them alone. */
+    fun edit(entry: Entry, title: String, amountMinor: Long, category: Category?, date: LocalDate? = null) = io {
+        val moved = date?.takeIf { it != dateAt(entry.at, zone) }
+            ?.let { dao.allMonths().place(it, Instant.ofEpochMilli(entry.at).atZone(zone).toLocalTime(), zone) }
         val renamed = normalize(title) != normalize(entry.title)
         dao.update(
             entry.copy(
                 title = title.trim(),
                 amountMinor = amountMinor,
+                monthId = moved?.first?.id ?: entry.monthId,
+                at = moved?.second ?: entry.at,
                 category = if (entry.isIncome || (renamed && category == null)) null else category?.name ?: entry.category,
             ),
         )
@@ -106,7 +118,14 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
 
     fun delete(entry: Entry) = io {
         dao.delete(entry)
-        noticeChannel.send(Notice("Deleted ${entry.title}") { io { dao.insert(entry); sortPending() } })
+        noticeChannel.send(Notice("Deleted ${entry.title}") {
+            io {
+                // Its month may be gone if you undid a salary in between.
+                val month = dao.allMonths().monthAt(entry.at) ?: return@io
+                dao.insert(entry.copy(monthId = month.id))
+                sortPending()
+            }
+        })
     }
 
     fun setCurrency(code: String) {
@@ -140,6 +159,7 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun now() = System.currentTimeMillis()
+    private val zone get() = ZoneId.systemDefault()
 
     private fun localCurrency() =
         runCatching { Currency.getInstance(Locale.getDefault()).currencyCode }.getOrNull() ?: "USD"

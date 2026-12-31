@@ -42,6 +42,7 @@ abstract class DropDao {
     @Query("SELECT * FROM entries WHERE isIncome = 0 AND category IS NULL") abstract suspend fun unsorted(): List<Entry>
     @Query("SELECT * FROM entries WHERE isIncome = 0") abstract suspend fun expenses(): List<Entry>
     @Query("SELECT * FROM months WHERE endedAt IS NULL ORDER BY id DESC LIMIT 1") abstract suspend fun openMonth(): Month?
+    @Query("SELECT * FROM months") abstract suspend fun allMonths(): List<Month>
 
     @Insert abstract suspend fun insert(entry: Entry): Long
     @Insert abstract suspend fun insert(month: Month): Long
@@ -60,18 +61,22 @@ abstract class DropDao {
     @Query("UPDATE entries SET monthId = :to WHERE monthId = :from")
     protected abstract suspend fun moveEntries(from: Long, to: Long)
 
+    @Query("UPDATE entries SET monthId = :to WHERE monthId = :from AND at >= :since")
+    protected abstract suspend fun moveEntriesSince(from: Long, to: Long, since: Long)
+
     @Query("DELETE FROM months WHERE id = :id")
     protected abstract suspend fun deleteMonth(id: Long)
 
     @Query("UPDATE months SET endedAt = :at WHERE id = :id")
     protected abstract suspend fun setEnd(id: Long, at: Long?)
 
-    /** Ends the running month, if any, and starts the next. */
+    /** Ends the running month, if any, and starts the next at [at], which takes anything already added since then. */
     @Transaction
-    open suspend fun startMonth(salaryMinor: Long, now: Long): StartedMonth {
+    open suspend fun startMonth(salaryMinor: Long, at: Long): StartedMonth {
         val previous = openMonth()
-        previous?.let { setEnd(it.id, now) }
-        return StartedMonth(insert(Month(startedAt = now, salaryMinor = salaryMinor)), previous?.id)
+        val id = insert(Month(startedAt = at, salaryMinor = salaryMinor))
+        previous?.let { setEnd(it.id, at); moveEntriesSince(it.id, id, at) }
+        return StartedMonth(id, previous?.id)
     }
 
     @Transaction
