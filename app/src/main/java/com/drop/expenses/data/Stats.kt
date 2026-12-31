@@ -25,8 +25,16 @@ fun Entry.isEveryday() = !isIncome && Category.of(category) !in FIXED
  * One month in detail, next to the month before. While a month is running it's only compared
  * with the same number of days from the earlier one.
  */
-class MonthStats(val summary: MonthSummary, previous: MonthSummary?, private val now: Long, private val zone: ZoneId) {
+class MonthStats(
+    val summary: MonthSummary,
+    previous: MonthSummary?,
+    private val now: Long,
+    private val zone: ZoneId,
+    val versus: Versus = Versus("month before", partial = summary.month.endedAt == null, last = "last month"),
+) {
     val running = summary.month.endedAt == null
+    /** False for dates you picked yourself, which aren't saved as a month. */
+    val isSalaryMonth = summary.month.id != 0L
     val firstDay: LocalDate = dateAt(summary.month.startedAt, zone)
 
     /** Spending on each day of the month. */
@@ -88,7 +96,7 @@ class MonthStats(val summary: MonthSummary, previous: MonthSummary?, private val
     fun insights(money: (Long) -> String): List<Insight> = buildList {
         val spent = summary.spentMinor
         if (spent == 0L) return@buildList
-        val since = if (running) "than by this point last month" else "than the month before"
+        val since = "than ${versus.than}"
         changes.maxByOrNull { it.second }?.takeIf { it.second * 20 >= spent }?.let { (c, change) ->
             add(Insight(Insight.Kind.UP, c, "${c.label} is ${money(change)} higher $since."))
         }

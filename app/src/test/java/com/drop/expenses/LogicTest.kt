@@ -136,4 +136,42 @@ class LogicTest {
         assertEquals(1, sizeBands(listOf(spend(1, 999_999_999_999L))).sumOf { it.entries.size })
         assertTrue(sizeBands(emptyList()).isEmpty())
     }
+
+    private fun date(text: String) = java.time.LocalDate.parse(text)
+
+    @Test fun `whole months move by months and other ranges by days`() {
+        val march = Span(date("2026-03-01"), date("2026-03-31"))
+        assertEquals(Span(date("2026-02-01"), date("2026-02-28")), march.moved(-1))
+        assertEquals(march, march.moved(-1).moved(1))
+        val year = Span(date("2026-01-01"), date("2026-12-31"))
+        assertEquals(Span(date("2025-01-01"), date("2025-12-31")), year.moved(-1))
+        assertEquals(Span(date("2026-03-03"), date("2026-03-09")), Span(date("2026-03-10"), date("2026-03-16")).moved(-1))
+        assertEquals("this point last month", march.versus(date("2026-03-10")).label)
+        assertEquals("the month before", march.versus(date("2026-03-31")).label)
+        assertEquals("the year before", year.versus(date("2027-01-01")).label)
+        assertEquals("the 7 days before", Span(date("2026-03-10"), date("2026-03-16")).versus(date("2026-03-16")).label)
+    }
+
+    @Test fun `a range reaches across salary months and includes both ends`() {
+        val months = summarize(
+            listOf(Month(1, day(0), 1000, day(30)), Month(2, day(30), 500)),
+            listOf(spend(1, 1, day(9)), spend(1, 10, day(10)), spend(1, 20, day(29)), spend(2, 40, day(31)), spend(2, 80, day(32))),
+        )
+        val first = date("2026-01-01")
+        val s = Span(first.plusDays(10), first.plusDays(31)).stats(months, day(40), ZoneOffset.UTC)
+        assertEquals(70L, s.summary.spentMinor)
+        assertEquals(500L, s.summary.availableMinor)
+        assertEquals(22, s.days)
+        assertEquals(listOf(10L, 40L), listOf(s.daily.first(), s.daily.last()))
+        assertNull("nothing was tracked that far back", s.changeMinor)
+        assertEquals(1L, Span(first.plusDays(10), first.plusDays(19)).stats(months, day(40), ZoneOffset.UTC).beforeMinor)
+    }
+
+    @Test fun `days before tracking began and days to come are not counted`() {
+        val months = summarize(listOf(Month(1, day(10), 0)), listOf(spend(1, 100, day(12))))
+        val s = Span(date("2026-01-01"), date("2026-12-31")).stats(months, day(19), ZoneOffset.UTC)
+        assertEquals(10, s.days)
+        assertEquals(10L, s.averageDayMinor)
+        assertTrue(s.running)
+    }
 }

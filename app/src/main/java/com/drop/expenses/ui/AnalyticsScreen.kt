@@ -13,8 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -25,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.drop.expenses.data.*
@@ -51,34 +48,42 @@ fun AnalyticsScreen(
     val index = months.indexOfFirst { it.month.id == chosenId }.takeIf { it >= 0 } ?: months.lastIndex
     val choose = { i: Int -> chosenId = months[i].month.id.takeIf { i != months.lastIndex } }
     val now = remember(months) { System.currentTimeMillis() }
-    val stats = remember(months, index) { MonthStats(months[index], months.getOrNull(index - 1), now, ZoneId.systemDefault()) }
+    // Dates you picked yourself, instead of a salary month.
+    var span by rememberSaveable(stateSaver = SpanSaver) { mutableStateOf<Span?>(null) }
+    var picking by rememberSaveable { mutableStateOf(false) }
+    val period = remember(months, index, span) {
+        val zone = ZoneId.systemDefault()
+        val dates = span
+        if (dates == null) Period(
+            months[index].month.range(), MonthStats(months[index], months.getOrNull(index - 1), now, zone), index,
+            back = { choose(index - 1) }.takeIf { index > 0 }, forward = { choose(index + 1) }.takeIf { index < months.lastIndex },
+        ) else Period(
+            dates.label(), dates.stats(months, now, zone), null,
+            back = { span = dates.moved(-1) }.takeIf { dates.from > dateAt(months.first().month.startedAt, zone) },
+            forward = { span = dates.moved(1) }.takeIf { dates.to < dateAt(now, zone) },
+        )
+    }
+    val stats = period.stats
+
+    if (picking) PeriodSheet(months, span, { span = it; if (it == null) chosenId = null }) { picking = false }
 
     openGroup?.let { group ->
         BackHandler { openGroup = null }
-        GroupDetail(group, months, index, stats, money, onEntry, choose) { openGroup = null }
+        GroupDetail(group, months, period, { picking = true }, money, onEntry, choose) { openGroup = null }
         return
     }
 
     Column {
         Text("Analytics", SIDE.padding(top = 14.dp, bottom = 12.dp), style = MaterialTheme.typography.headlineMedium)
         PillTabs(Section.entries.map { it to it.label }, section, onSection, SIDE)
-        if (section != Section.TRENDS && section != Section.HISTORY) MonthPager(months, index, choose) else Spacer(Modifier.height(12.dp))
+        if (section != Section.TRENDS && section != Section.HISTORY) PeriodPager(period) { picking = true } else Spacer(Modifier.height(12.dp))
         when (section) {
             Section.OVERVIEW -> Overview(stats, money, onEntry)
             Section.GROUPS -> Groups(stats, money) { openGroup = it }
             Section.HABITS -> Habits(stats, money)
             Section.TRENDS -> Trends(months, now, money)
-            Section.HISTORY -> History(months, index, choose, money, onEntry)
+            Section.HISTORY -> History(months, period, { picking = true }, money, onEntry)
         }
-    }
-}
-
-@Composable
-private fun MonthPager(months: List<MonthSummary>, index: Int, choose: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ choose(index - 1) }, enabled = index > 0) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Previous month") }
-        Text(months[index].month.range(), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall)
-        IconButton({ choose(index + 1) }, enabled = index < months.lastIndex) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Next month") }
     }
 }
 
@@ -115,10 +120,10 @@ private fun Overview(stats: MonthStats, money: MoneyFormat, onEntry: (Entry) -> 
 
 @Composable
 private fun PacePanel(stats: MonthStats, money: MoneyFormat) {
-    var day by remember(stats.summary.month.id) { mutableStateOf<Int?>(null) }
+    var day by remember(stats.firstDay, stats.days) { mutableStateOf<Int?>(null) }
     val current = remember(stats) { stats.daily.runningReduce(Long::plus) }
     val before = remember(stats) { stats.previousDaily?.runningReduce(Long::plus) }
-    val name = if (stats.running) "This month" else "That month"
+    val name = if (!stats.isSalaryMonth) "These dates" else if (stats.running) "This month" else "That month"
     Panel(SIDE) {
         val picked = day
         Text(
@@ -137,8 +142,8 @@ private fun PacePanel(stats: MonthStats, money: MoneyFormat) {
         val lastMonth = picked?.let { before?.getOrNull(it) }
         val change = stats.changeMinor
         when {
-            picked != null && lastMonth != null -> Text("${money.full(lastMonth)} by then the month before", style = MaterialTheme.typography.bodySmall, color = Ink.muted)
-            picked == null && change != null -> Change(change, money, if (stats.running) " vs this point last month" else " vs the month before")
+            picked != null && lastMonth != null -> Text("${money.full(lastMonth)} by then in the ${stats.versus.period}", style = MaterialTheme.typography.bodySmall, color = Ink.muted)
+            picked == null && change != null -> Change(change, money, " vs ${stats.versus.label}")
             else -> Text("${money.full(stats.averageDayMinor)} a day on average", style = MaterialTheme.typography.bodySmall, color = Ink.muted)
         }
         // One day alone is a dot, not a line.
@@ -146,12 +151,12 @@ private fun PacePanel(stats: MonthStats, money: MoneyFormat) {
             Spacer(Modifier.height(18.dp))
             PaceChart(
                 current, before, day, { day = it }, money::axis,
-                "Spending added up over the month, reaching ${money.full(current.last())}." +
-                    (before?.let { " The month before reached ${money.full(it.last())}." } ?: ""),
+                "Spending added up day by day, reaching ${money.full(current.last())}." +
+                    (before?.let { " The ${stats.versus.period} reached ${money.full(it.last())}." } ?: ""),
             )
             if (before != null) Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 LegendKey(Ink.mark, name)
-                LegendKey(Ink.before, "Month before")
+                LegendKey(Ink.before, stats.versus.period.replaceFirstChar(Char::uppercase))
             }
         }
     }
@@ -180,8 +185,8 @@ private fun StatGrid(stats: MonthStats, money: MoneyFormat) {
         Triple("Biggest expense", money.full(stats.biggestExpense?.amountMinor ?: 0), stats.biggestExpense?.title ?: ""),
         Triple("Average expense", money.full(round(s.spentMinor / s.expenses.size)), "across ${count(s.expenses.size, "expense")}"),
         Triple("No-spend days", "${stats.quietDays}", "of ${count(stats.days, "day")}"),
-        Triple(
-            if (stats.running) "Still unspent" else "Saved", percent(s.leftMinor, s.availableMinor),
+        if (!stats.isSalaryMonth && s.availableMinor == 0L) Triple("Came in", money.full(0), "in these dates") else Triple(
+            if (!stats.isSalaryMonth) "Kept" else if (stats.running) "Still unspent" else "Saved", percent(s.leftMinor, s.availableMinor),
             if (s.leftMinor >= 0) "${money.full(s.leftMinor)} of ${money.full(s.availableMinor)}" else "Over by ${money.full(-s.leftMinor)}",
         ),
     )
@@ -198,7 +203,7 @@ private fun count(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}
 
 @Composable
 private fun CalendarPanel(stats: MonthStats, money: MoneyFormat, onEntry: (Entry) -> Unit) {
-    var day by rememberSaveable(stats.summary.month.id) { mutableStateOf<Int?>(null) }
+    var day by rememberSaveable(stats.firstDay, stats.days) { mutableStateOf<Int?>(null) }
     Panel(SIDE, "Day by day", "Tap a day to see what you bought") {
         SpendCalendar(stats, day, { day = if (day == it) null else it }, money::full)
         day?.takeIf { it < stats.days }?.let { d ->
@@ -221,7 +226,7 @@ private fun Groups(stats: MonthStats, money: MoneyFormat, onOpen: (Category) -> 
     val spent = stats.summary.spentMinor
     Page {
         if (stats.groups.isEmpty()) {
-            item { Nothing("Nothing spent in this month.") }
+            item { Nothing("Nothing spent in these dates.") }
             return@Page
         }
         item {
@@ -239,7 +244,7 @@ private fun Groups(stats: MonthStats, money: MoneyFormat, onOpen: (Category) -> 
                     )
                 }
                 if (stats.changeMinor != null) Text(
-                    if (stats.running) "Arrows compare with this point last month." else "Arrows compare with the month before.",
+                    "Arrows compare with ${stats.versus.label}.",
                     Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = Ink.muted,
                 )
             }
@@ -275,13 +280,15 @@ private fun slicesOf(expenses: List<Entry>): List<Slice> {
 private fun GroupDetail(
     group: Category,
     months: List<MonthSummary>,
-    index: Int,
-    stats: MonthStats,
+    period: Period,
+    onPick: () -> Unit,
     money: MoneyFormat,
     onEntry: (Entry) -> Unit,
     choose: (Int) -> Unit,
     onBack: () -> Unit,
 ) {
+    val stats = period.stats
+    val index = period.monthIndex
     val entries = stats.summary.expenses.filter { Category.of(it.category) == group }
     val total = entries.total()
     val before = stats.groups.find { it.category == group }?.beforeMinor
@@ -293,14 +300,14 @@ private fun GroupDetail(
             Spacer(Modifier.width(12.dp))
             Text(group.label, style = MaterialTheme.typography.headlineSmall)
         }
-        MonthPager(months, index, choose)
+        PeriodPager(period, onPick)
         Page {
             item {
                 Panel(SIDE) {
                     Text("Spent on ${group.label.lowercase()}", style = MaterialTheme.typography.bodyMedium, color = Ink.muted)
                     BigMoney(money.full(total), MaterialTheme.typography.displayMedium)
-                    if (before != null) Change(total - before, money, if (stats.running) " vs this point last month" else " vs the month before")
-                    if (months.size > 1) {
+                    if (before != null) Change(total - before, money, " vs ${stats.versus.label}")
+                    if (index != null && months.size > 1) {
                         val from = (index - 5).coerceIn(0, maxOf(0, months.size - 6))
                         val window = months.subList(from, minOf(months.size, from + 6))
                         val sums = window.map { m -> m.expenses.filter { Category.of(it.category) == group }.total() }
@@ -315,7 +322,7 @@ private fun GroupDetail(
                 }
             }
             if (entries.isEmpty()) {
-                item { Nothing("Nothing in this group in this month.") }
+                item { Nothing("Nothing in this group in these dates.") }
                 return@Page
             }
             item {
@@ -348,13 +355,13 @@ private fun Habits(stats: MonthStats, money: MoneyFormat) {
     val everyday = expenses.filter { it.isEveryday() }
     Page {
         if (expenses.isEmpty()) {
-            item { Nothing("Nothing spent in this month.") }
+            item { Nothing("Nothing spent in these dates.") }
             return@Page
         }
         item { FixedPanel(everyday.total(), stats.summary.spentMinor, money) }
         if (stats.weekly.size > 1) item {
             PickPanel(
-                "Week by week", "Counted from the day the month started",
+                "Week by week", "Counted from ${stats.firstDay.short()}",
                 stats.weekly.mapIndexed { i, amount ->
                     val last = minOf(stats.days, i * 7 + 7) - 1
                     Bar(stats.date(i * 7).short(), amount, "spent ${stats.date(i * 7).short()} – ${stats.date(last).short()}")
@@ -566,11 +573,11 @@ private const val SPENT = "SPENT"
 private const val RECEIVED = "RECEIVED"
 
 @Composable
-private fun History(months: List<MonthSummary>, index: Int, choose: (Int) -> Unit, money: MoneyFormat, onEntry: (Entry) -> Unit) {
+private fun History(months: List<MonthSummary>, period: Period, onPick: () -> Unit, money: MoneyFormat, onEntry: (Entry) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ALL) }
     val searching = query.isNotBlank()
-    val pool = if (searching) remember(months) { months.flatMap { it.entries }.sortedByDescending { it.at } } else months[index].entries
+    val pool = if (searching) remember(months) { months.flatMap { it.entries }.sortedByDescending { it.at } } else period.stats.summary.entries
     val groups = Category.entries.filter { c -> pool.any { !it.isIncome && Category.of(it.category) == c } }
     val active = if (filter in listOf(ALL, SPENT, RECEIVED) || groups.any { it.name == filter }) filter else ALL
     val results = pool.filter { e ->
@@ -589,8 +596,8 @@ private fun History(months: List<MonthSummary>, index: Int, choose: (Int) -> Uni
             leading = { Icon(Icons.Rounded.Search, null, tint = Ink.muted) },
             trailing = if (query.isEmpty()) null else { { IconButton({ query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } } },
         )
-        // A search covers every month, so there's no month to pick.
-        if (!searching) MonthPager(months, index, choose)
+        // A search covers every month, so there are no dates to pick.
+        if (!searching) PeriodPager(period, onPick)
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = EDGE, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -606,7 +613,7 @@ private fun History(months: List<MonthSummary>, index: Int, choose: (Int) -> Uni
                 val received = results.filter { it.isIncome }.total()
                 Text(
                     when {
-                        results.isEmpty() -> if (searching) "No matches for \"${query.trim()}\"." else "Nothing here in this month."
+                        results.isEmpty() -> if (searching) "No matches for \"${query.trim()}\"." else "Nothing here in these dates."
                         else -> listOfNotNull(
                             count(results.size, "item"), "${money.full(spent)} spent".takeIf { spent > 0 }, "${money.full(received)} received".takeIf { received > 0 },
                         ).joinToString(" · ")
