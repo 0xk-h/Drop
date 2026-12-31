@@ -113,8 +113,10 @@ private fun Overview(stats: MonthStats, money: MoneyFormat, onEntry: (Entry) -> 
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { insights.forEach { InsightRow(it) } }
             }
         }
+        if (grainsFor(stats.days).isNotEmpty()) item { OverTimePanel(stats, money) }
         item { StatGrid(stats, money) }
-        item { CalendarPanel(stats, money, onEntry) }
+        // Past two months it's a wall of squares, and the bars above say it better.
+        if (stats.days <= 62) item { CalendarPanel(stats, money, onEntry) }
     }
 }
 
@@ -159,6 +161,36 @@ private fun PacePanel(stats: MonthStats, money: MoneyFormat) {
                 LegendKey(Ink.before, stats.versus.period.replaceFirstChar(Char::uppercase))
             }
         }
+    }
+}
+
+/** Spending as bars, one for each day, week or month. */
+@Composable
+private fun OverTimePanel(stats: MonthStats, money: MoneyFormat, group: Category? = null) {
+    val grains = grainsFor(stats.days)
+    var wanted by rememberSaveable { mutableStateOf<Grain?>(null) }
+    // The biggest size that still leaves a few bars to compare.
+    val grain = wanted?.takeIf { it in grains } ?: when { stats.days > 120 -> Grain.MONTH; stats.days > 31 -> Grain.WEEK; else -> Grain.DAY }
+    val bars = remember(stats, grain, group) { buckets(group?.let(stats::dailyFor) ?: stats.daily, stats.firstDay, grain) }
+    var picked by remember(bars) { mutableStateOf<Int?>(null) }
+    fun name(b: Bucket) = when {
+        b.from == b.to -> dayName(b.from)
+        else -> Span(b.from, b.to).label()
+    }
+    Panel(SIDE, "Spending over time") {
+        if (grains.size > 1) {
+            PillTabs(grains.map { it to it.label }, grain, { wanted = it }, on = Ink.markQuiet, track = Ink.raised)
+            Spacer(Modifier.height(16.dp))
+        }
+        val shown = picked?.let(bars::getOrNull)
+        BigMoney(money.full(shown?.totalMinor ?: round(typical(bars, grain))), MaterialTheme.typography.headlineMedium)
+        Quiet(shown?.let(::name) ?: if (grain == Grain.DAY) "a day on average" else "in an average full ${grain.label.lowercase()}")
+        Spacer(Modifier.height(16.dp))
+        ColumnChart(
+            bars.map { Column(if (grain == Grain.MONTH) it.from.monthLabel(bars.size > 12) else it.from.short(), it.totalMinor) },
+            picked, { picked = if (picked == it) null else it }, money::axis,
+            bars.joinToString(prefix = "Spent per ${grain.label.lowercase()}: ") { "${name(it)} ${money.full(it.totalMinor)}" },
+        )
     }
 }
 
@@ -331,6 +363,8 @@ private fun GroupDetail(
                     StatTile("Average", money.full(round(total / entries.size)), "across ${count(entries.size, "expense")}", Modifier.weight(1f))
                 }
             }
+            // Salary months already have their bars above.
+            if (index == null && grainsFor(stats.days).isNotEmpty()) item { OverTimePanel(stats, money, group) }
             val items = itemTotals(entries)
             if (items.size < entries.size) item {
                 Panel(SIDE, "Where it went") {

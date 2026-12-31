@@ -40,9 +40,12 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val DAY = DateTimeFormatter.ofPattern("d MMM")
+private val MONTH = DateTimeFormatter.ofPattern("LLL")
+private val MONTH_YEAR = DateTimeFormatter.ofPattern("LLL yy")
 private val DAY_YEAR = DateTimeFormatter.ofPattern("d MMM yyyy")
 
 fun LocalDate.short(): String = format(DAY)
+fun LocalDate.monthLabel(year: Boolean): String = format(if (year) MONTH_YEAR else MONTH)
 fun dateOf(at: Long): LocalDate = dateAt(at, ZoneId.systemDefault())
 
 fun dayName(date: LocalDate, today: LocalDate = LocalDate.now()): String = when (date) {
@@ -176,19 +179,22 @@ fun StatTile(label: String, value: String, detail: String, modifier: Modifier = 
 
 /** Equal-width choices in one pill. */
 @Composable
-fun <T> PillTabs(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Ink.card).padding(4.dp)) {
+fun <T> PillTabs(
+    options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier,
+    on: Color = Ink.raised, track: Color = Ink.card,
+) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(track).padding(4.dp)) {
         options.forEach { (value, label) ->
-            val on = value == selected
+            val chosen = value == selected
             Box(
                 Modifier.weight(1f).heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (on) Ink.raised else Color.Transparent)
-                    .selectable(on, role = Role.Tab) { onSelect(value) }
+                    .background(if (chosen) on else Color.Transparent)
+                    .selectable(chosen, role = Role.Tab) { onSelect(value) }
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    label, style = MaterialTheme.typography.labelMedium, color = if (on) Ink.text else Ink.muted,
+                    label, style = MaterialTheme.typography.labelMedium, color = if (chosen) Ink.text else Ink.muted,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center,
                     autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = MaterialTheme.typography.labelMedium.fontSize),
                 )

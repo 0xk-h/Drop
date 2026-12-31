@@ -79,13 +79,15 @@ class MonthStats(
     }.first
 
     fun date(day: Int): LocalDate = firstDay.plusDays(day.toLong())
+    /** The same days, counting only one group. */
+    fun dailyFor(group: Category): List<Long> = dailyTotals(summary, summary.expenses.filter { Category.of(it.category) == group })
     fun entriesOn(day: Int): List<Entry> = summary.entries.filter { dateAt(it.at, zone) == date(day) }
 
-    private fun dailyTotals(of: MonthSummary): List<Long> {
+    private fun dailyTotals(of: MonthSummary, expenses: List<Entry> = of.expenses): List<Long> {
         val first = dateAt(of.month.startedAt, zone)
         val last = maxOf(first, dateAt(of.month.endedAt ?: now, zone))
         val totals = LongArray(ChronoUnit.DAYS.between(first, last).toInt() + 1)
-        for (e in of.expenses) {
+        for (e in expenses) {
             val day = ChronoUnit.DAYS.between(first, dateAt(e.at, zone)).toInt()
             totals[day.coerceIn(totals.indices)] += e.amountMinor
         }
@@ -159,6 +161,35 @@ fun weekdayAverages(months: List<MonthSummary>, now: Long, zone: ZoneId): List<P
     val totals = months.flatMap { it.expenses }.filter { it.isEveryday() }.groupBy { dateAt(it.at, zone).dayOfWeek }
     return DayOfWeek.entries.map { it to totals[it].orEmpty().total() / (occurrences[it] ?: 1) }
 }
+
+enum class Grain(val label: String) { DAY("Day"), WEEK("Week"), MONTH("Month") }
+
+data class Bucket(val from: LocalDate, val to: LocalDate, val totalMinor: Long)
+
+/** The sizes of bar that suit this many days: enough bars to compare, but not too many to read. */
+fun grainsFor(days: Int): List<Grain> = buildList {
+    if (days in 2..62) add(Grain.DAY)
+    if (days in 8..370) add(Grain.WEEK)
+    if (days > 45) add(Grain.MONTH)
+}
+
+/** Weeks are counted from [firstDay]; months are calendar months, so the first and last can be part ones. */
+fun buckets(daily: List<Long>, firstDay: LocalDate, grain: Grain): List<Bucket> =
+    daily.withIndex().groupBy { (i, _) ->
+        when (grain) {
+            Grain.DAY -> i
+            Grain.WEEK -> i / 7
+            Grain.MONTH -> firstDay.plusDays(i.toLong()).let { it.year * 12 + it.monthValue }
+        }
+    }.values.map { days ->
+        Bucket(firstDay.plusDays(days.first().index.toLong()), firstDay.plusDays(days.last().index.toLong()), days.sumOf { it.value })
+    }
+
+/** The average bar, leaving out part weeks and part months unless that's all there is. */
+fun typical(bars: List<Bucket>, grain: Grain): Long = bars.filter {
+    val span = Span(it.from, it.to)
+    when (grain) { Grain.DAY -> true; Grain.WEEK -> span.days == 7; Grain.MONTH -> span.wholeMonths == 1 }
+}.ifEmpty { bars }.let { full -> full.sumOf { it.totalMinor } / full.size }
 
 enum class DayPart(val label: String, val hours: String) {
     MORNING("Morning", "5 am to noon"),

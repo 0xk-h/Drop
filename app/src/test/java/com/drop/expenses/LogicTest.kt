@@ -174,4 +174,18 @@ class LogicTest {
         assertEquals(10L, s.averageDayMinor)
         assertTrue(s.running)
     }
+
+    @Test fun `bars for days, weeks and months hold every rupee once`() {
+        val daily = List(100) { it + 1L }
+        val from = date("2026-01-30")
+        for (grain in Grain.entries) assertEquals(daily.sum(), buckets(daily, from, grain).sumOf { it.totalMinor })
+        val months = buckets(daily, from, Grain.MONTH)
+        assertEquals(listOf("2026-01-30", "2026-02-01", "2026-03-01", "2026-04-01", "2026-05-01"), months.map { "${it.from}" })
+        assertEquals(listOf(3L, 462L), months.take(2).map { it.totalMinor })
+        assertEquals(15, buckets(daily, from, Grain.WEEK).size)
+        // Only February, March and April are whole.
+        assertEquals(months.subList(1, 4).sumOf { it.totalMinor } / 3, typical(months, Grain.MONTH))
+        assertEquals(3L, typical(buckets(listOf(1, 2), from, Grain.WEEK), Grain.WEEK))
+        for (days in 2..3000) assertTrue("$days", grainsFor(days).isNotEmpty())
+    }
 }
