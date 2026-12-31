@@ -1,6 +1,8 @@
 package com.drop.expenses.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -23,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.drop.expenses.DropViewModel
+import com.drop.expenses.PendingImport
+import java.time.LocalDate
 import java.util.Currency
 
 private val CURRENCIES = listOf("INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "JPY", "LKR", "MYR", "SGD")
@@ -47,6 +51,11 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
         }
     }
     BackHandler(analytics) { analytics = false }
+    val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { it?.let(vm::export) }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::readImport) }
+    // Phones disagree on what type a CSV is, so any file can be picked and it's checked after.
+    val openFile = { importer.launch(arrayOf("*/*")) }
+    val pending by vm.importing.collectAsStateWithLifecycle()
     if (!state.loaded) return
 
     val current = state.current
@@ -55,9 +64,12 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
-            if (current == null || !analytics) Header(state.money.currency) { pickingCurrency = true }
+            if (current == null || !analytics) Header(
+                state.money.currency, { pickingCurrency = true },
+                onExport = { exporter.launch("drop-${LocalDate.now()}.csv") }.takeIf { current != null }, onImport = openFile,
+            )
             when {
-                current == null -> Welcome { vm.startMonth(it) }
+                current == null -> Welcome(openFile) { vm.startMonth(it) }
                 analytics -> AnalyticsScreen(state.months, state.money, section, { section = it }) { editingId = it.id }
                 else -> HomeScreen(state.months, state.money, { editingId = it.id }, { fixingSalary = true }) {
                     section = Section.HISTORY
@@ -85,7 +97,32 @@ fun DropRoot(vm: DropViewModel = viewModel()) {
             onDismiss = { editingId = null },
         )
     }
+    pending?.let { ImportDialog(it, state.money.currency.takeIf { current != null }, vm::confirmImport, vm::cancelImport) }
     if (pickingCurrency) CurrencyDialog(state.money.currency, vm::setCurrency) { pickingCurrency = false }
+}
+
+/** [currency] is null when nothing's been added yet, and the file's own is used. */
+@Composable
+private fun ImportDialog(pending: PendingImport, currency: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val plan = pending.plan
+    val salaries = plan.months.count { it.salaryMinor > 0 }
+    val found = listOfNotNull(
+        plan.entries.size.takeIf { it > 0 }?.let { if (it == 1) "1 entry" else "$it entries" },
+        salaries.takeIf { it > 0 }?.let { if (it == 1) "1 salary" else "$it salaries" },
+    )
+    val lines = listOfNotNull(
+        if (found.isEmpty()) "This adds the groups you've taught the app." else "This adds ${found.joinToString(" and ")} to what's here. Nothing gets replaced.",
+        "${plan.alreadyHere} already here will be skipped.".takeIf { plan.alreadyHere > 0 },
+        "Some entries are from before your first salary, so they go in a month with no salary. What it overspends comes out of later months.".takeIf { plan.monthWithoutSalary },
+        pending.file.currency?.takeIf { currency != null && it != currency }?.let { "The file is in $it. Its amounts will show as $currency without being converted." },
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import this file?") },
+        text = { Text(lines.joinToString("\n\n")) },
+        confirmButton = { TextButton(onConfirm) { Text("Import") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

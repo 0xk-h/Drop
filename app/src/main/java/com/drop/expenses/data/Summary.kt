@@ -20,7 +20,7 @@ data class MonthSummary(
 fun summarize(months: List<Month>, entries: List<Entry>): List<MonthSummary> {
     val byMonth = entries.groupBy { it.monthId }
     var carried = 0L
-    return months.sortedBy { it.id }.map { month ->
+    return months.sortedWith(compareBy({ it.startedAt }, { it.id })).map { month ->
         MonthSummary(month, carried, byMonth[month.id].orEmpty()).also { carried = it.leftMinor }
     }
 }

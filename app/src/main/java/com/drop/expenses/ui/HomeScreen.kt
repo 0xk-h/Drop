@@ -10,6 +10,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,17 +27,25 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 @Composable
-fun Header(currency: String, onCurrency: () -> Unit) {
+fun Header(currency: String, onCurrency: () -> Unit, onExport: (() -> Unit)?, onImport: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = EDGE, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Rounded.WaterDrop, null, Modifier.size(22.dp), tint = Ink.accent)
         Spacer(Modifier.width(8.dp))
         Text("Drop", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         TextButton(onCurrency) { Text(currency, color = Ink.muted) }
+        Box {
+            IconButton({ menu = true }) { Icon(Icons.Rounded.MoreVert, "More", tint = Ink.muted) }
+            DropdownMenu(menu, { menu = false }, containerColor = Ink.raised) {
+                if (onExport != null) DropdownMenuItem({ Text("Export to a file") }, { menu = false; onExport() }, leadingIcon = { Icon(Icons.Rounded.FileUpload, null) })
+                DropdownMenuItem({ Text("Import from a file") }, { menu = false; onImport() }, leadingIcon = { Icon(Icons.Rounded.FileDownload, null) })
+            }
+        }
     }
 }
 
 @Composable
-fun Welcome(onStart: (Long) -> Unit) {
+fun Welcome(onImport: () -> Unit, onStart: (Long) -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     val amount = parseAmount(text)
     val start = { if (amount != null) onStart(amount) }
@@ -50,6 +61,7 @@ fun Welcome(onStart: (Long) -> Unit) {
         Spacer(Modifier.height(8.dp))
         AmountField(text, { text = it }, "Salary", start)
         MainButton("Start month", amount != null, start)
+        TextButton(onImport, Modifier.fillMaxWidth()) { Text("Import from a file instead") }
     }
 }
 

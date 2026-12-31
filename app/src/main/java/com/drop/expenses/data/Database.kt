@@ -2,6 +2,7 @@ package com.drop.expenses.data
 
 import android.content.Context
 import androidx.room.*
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 
 /** One salary to the next. The month still running has no [endedAt]. */
@@ -36,13 +37,15 @@ data class Correction(@PrimaryKey val text: String, val category: String, val at
 
 @Dao
 abstract class DropDao {
-    @Query("SELECT * FROM months ORDER BY id") abstract fun months(): Flow<List<Month>>
+    @Query("SELECT * FROM months ORDER BY startedAt, id") abstract fun months(): Flow<List<Month>>
     @Query("SELECT * FROM entries ORDER BY at DESC, id DESC") abstract fun entries(): Flow<List<Entry>>
     @Query("SELECT * FROM corrections ORDER BY at") abstract suspend fun corrections(): List<Correction>
     @Query("SELECT * FROM entries WHERE isIncome = 0 AND category IS NULL") abstract suspend fun unsorted(): List<Entry>
     @Query("SELECT * FROM entries WHERE isIncome = 0") abstract suspend fun expenses(): List<Entry>
-    @Query("SELECT * FROM months WHERE endedAt IS NULL ORDER BY id DESC LIMIT 1") abstract suspend fun openMonth(): Month?
+    @Query("SELECT * FROM months WHERE endedAt IS NULL ORDER BY startedAt DESC, id DESC LIMIT 1") abstract suspend fun openMonth(): Month?
     @Query("SELECT * FROM months") abstract suspend fun allMonths(): List<Month>
+
+    @Query("SELECT * FROM entries") abstract suspend fun allEntries(): List<Entry>
 
     @Insert abstract suspend fun insert(entry: Entry): Long
     @Insert abstract suspend fun insert(month: Month): Long
@@ -77,6 +80,26 @@ abstract class DropDao {
         val id = insert(Month(startedAt = at, salaryMinor = salaryMinor))
         previous?.let { setEnd(it.id, at); moveEntriesSince(it.id, id, at) }
         return StartedMonth(id, previous?.id)
+    }
+
+    @Transaction
+    open suspend fun backup(currency: String) = Backup(currency, allMonths(), allEntries(), corrections())
+
+    /** Adds what's missing, then puts every month's end and every entry's month right around it. */
+    @Transaction
+    open suspend fun merge(file: Backup, zone: ZoneId): ImportPlan {
+        val plan = planImport(file, allMonths(), allEntries(), corrections(), zone)
+        plan.months.forEach { insert(it) }
+        val months = allMonths().sortedBy { it.startedAt }
+        months.forEachIndexed { i, month ->
+            val end = months.getOrNull(i + 1)?.startedAt
+            if (month.endedAt != end) setEnd(month.id, end)
+        }
+        fun home(entry: Entry) = (months.monthAt(entry.at) ?: months.first()).id
+        allEntries().forEach { if (it.monthId != home(it)) update(it.copy(monthId = home(it))) }
+        plan.entries.forEach { insert(it.copy(monthId = home(it))) }
+        plan.corrections.forEach { save(it) }
+        return plan
     }
 
     @Transaction

@@ -2,6 +2,7 @@ package com.drop.expenses
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
@@ -35,6 +36,12 @@ data class UiState(
 }
 
 data class Notice(val text: String, val undo: (() -> Unit)? = null)
+
+/** A file that's been read and is waiting for your go-ahead. */
+data class PendingImport(val file: Backup, val plan: ImportPlan)
+
+/** Far more than a lifetime of expenses. */
+private const val MAX_FILE = 20_000_000
 
 class DropViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = (app as DropApp).dao
@@ -126,6 +133,58 @@ class DropViewModel(app: Application) : AndroidViewModel(app) {
                 sortPending()
             }
         })
+    }
+
+    private val pendingImport = MutableStateFlow<PendingImport?>(null)
+    val importing: StateFlow<PendingImport?> = pendingImport
+
+    fun export(to: Uri) = io {
+        val saved = runCatching {
+            val backup = dao.backup(currency.value)
+            // "wt" also clears a longer file that's being replaced.
+            getApplication<Application>().contentResolver.openOutputStream(to, "wt")!!.use { it.write(writeCsv(backup, zone).toByteArray()) }
+            backup.entries.size
+        }.onFailure { Log.e("Drop", "Export failed", it) }
+        noticeChannel.send(Notice(saved.fold({ if (it == 1) "Exported 1 entry" else "Exported $it entries" }, { "Couldn't save the file" })))
+    }
+
+    fun readImport(from: Uri) = io {
+        try {
+            val bytes = getApplication<Application>().contentResolver.openInputStream(from)!!.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > MAX_FILE) throw BadFile("That file is too big to be a Drop export.")
+                }
+                out.toByteArray()
+            }
+            val file = readCsv(bytes.toString(Charsets.UTF_8), now(), zone)
+            val plan = planImport(file, dao.allMonths(), dao.allEntries(), dao.corrections(), zone)
+            if (plan.isEmpty) noticeChannel.send(Notice(if (plan.alreadyHere > 0) "Everything in that file is already here" else "That file has nothing in it"))
+            else pendingImport.value = PendingImport(file, plan)
+        } catch (e: BadFile) {
+            noticeChannel.send(Notice(e.message!!))
+        } catch (e: Exception) {
+            Log.e("Drop", "Import failed", e)
+            noticeChannel.send(Notice("Couldn't open that file"))
+        }
+    }
+
+    fun cancelImport() { pendingImport.value = null }
+
+    fun confirmImport() {
+        val pending = pendingImport.value ?: return
+        pendingImport.value = null
+        io {
+            val fresh = dao.allMonths().isEmpty()
+            val plan = dao.merge(pending.file, zone)
+            if (fresh) pending.file.currency?.let(::setCurrency)
+            noticeChannel.send(Notice(if (plan.entries.size == 1) "Imported 1 entry" else "Imported ${plan.entries.size} entries"))
+            sortPending()
+        }
     }
 
     fun setCurrency(code: String) {
