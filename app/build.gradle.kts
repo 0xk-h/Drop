@@ -20,8 +20,8 @@ android {
         applicationId = "com.drop.expenses"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         // The bundled MiniLM model is quantised for 64-bit ARM, which covers current phones.
         ndk { abiFilters += "arm64-v8a" }
     }
